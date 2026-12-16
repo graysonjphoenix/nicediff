@@ -1,0 +1,742 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import {
+  computeDiff,
+  computeMerge,
+  exitApp,
+  getLaunchContext,
+  isTauriRuntime,
+  pickFileDialog,
+  readFile,
+  saveFile,
+} from "./services/tauri";
+import type {
+  DiffHunk,
+  DiffOptions,
+  DiffResult,
+  MergeChunk,
+  PaneFileState,
+  ThemeMode,
+  ViewMode,
+} from "./types/diff";
+import { Toolbar } from "./components/Toolbar";
+import { DiffWorkspace } from "./components/DiffWorkspace";
+import { MergeWorkspace } from "./components/MergeWorkspace";
+import { EmptyWelcome } from "./components/EmptyWelcome";
+import { GitSetupModal } from "./components/GitSetupModal";
+
+const EMPTY_DIFF: DiffResult = {
+  hunks: [],
+  equalBlocks: [],
+  stats: {
+    totalHunks: 0,
+    insertedLines: 0,
+    deletedLines: 0,
+    modifiedHunks: 0,
+    leftLineCount: 0,
+    rightLineCount: 0,
+  },
+};
+
+function makePane(
+  title: string,
+  content = "",
+  readonly = true
+): PaneFileState {
+  return {
+    path: null,
+    title,
+    content,
+    savedContent: content,
+    encoding: "UTF-8",
+    lineEnding: "LF",
+    isBinary: false,
+    readonly,
+    mtimeMs: null,
+  };
+}
+
+const DEMO_LEFT = `// 顶部未变更区域：验证默认自动跳转到第一个差异处
+import { Logger } from "./logger";
+import { EventBus } from "./events";
+import { Metrics } from "./metrics";
+
+const APP_NAME = "Nice Diff";
+const DEFAULT_TIMEOUT = 3000;
+const MAX_RETRIES = 3;
+
+export function formatHeader(name: string): string {
+  return \`[\${APP_NAME}] \${name}\`;
+}
+
+export interface SyncConfig {
+  smoothScroll: boolean;
+  debounceMs: number;
+  highlightMode: "words" | "chars";
+}
+
+export class DiffController {
+  private readonly logger: Logger;
+  private config: SyncConfig;
+
+  constructor(config: SyncConfig) {
+    this.logger = new Logger("myers");
+    this.config = config;
+  }
+
+  public computeUserName(leftText: string, rightText: string): string {
+    // 测试中文逐字高亮：这是测试代码A
+    const userName = formatHeader("oldValue_123");
+    if (!leftText && !rightText) {
+      return userName;
+    }
+    return \`\${userName}:\${leftText.length}\`;
+  }
+
+  public dispose(): void {
+    this.logger.info("Disposing controller");
+  }
+}
+`;
+
+const DEMO_RIGHT = `// 顶部未变更区域：验证默认自动跳转到第一个差异处
+import { Logger } from "./logger";
+import { EventBus } from "./events";
+import { Metrics } from "./metrics";
+
+const APP_NAME = "Nice Diff";
+const DEFAULT_TIMEOUT = 3000;
+const MAX_RETRIES = 3;
+
+export function formatHeader(name: string): string {
+  return \`[\${APP_NAME}] \${name}\`;
+}
+
+export interface SyncConfig {
+  smoothScroll: boolean;
+  anchorMapping: boolean;
+  debounceMs: number;
+  highlightMode: "chars" | "lines";
+}
+
+export class DiffController {
+  private readonly logger: Logger;
+  private config: SyncConfig;
+
+  constructor(config: SyncConfig) {
+    this.logger = new Logger("patience");
+    this.config = config;
+  }
+
+  public computeUserAge(leftText: string, rightText: string): string {
+    // 测试中文逐字高亮：这是调试代码B
+    const userAge = formatHeader("newValue_124");
+    if (!leftText && !rightText) {
+      return userAge;
+    }
+    return \`\${userAge}:\${rightText.length}\`;
+  }
+}
+`;
+
+const MERGE_DEMO_BASE = `export interface ServerConfig {
+  host: string;
+  port: number;
+  timeoutMs: number;
+  logLevel: "info" | "debug";
+}
+
+export function createConfig(): ServerConfig {
+  return {
+    host: "127.0.0.1",
+    port: 8080,
+    timeoutMs: 3000,
+    logLevel: "info",
+  };
+}
+
+export function startServer(cfg: ServerConfig): string {
+  return \`Listening on \${cfg.host}:\${cfg.port}\`;
+}
+`;
+
+const MERGE_DEMO_LOCAL = `export interface ServerConfig {
+  host: string;
+  port: number;
+  timeoutMs: number;
+  maxConnections: number;
+  logLevel: "info" | "debug";
+}
+
+export function createConfig(): ServerConfig {
+  return {
+    host: "0.0.0.0",
+    port: 9000,
+    timeoutMs: 5000,
+    maxConnections: 256,
+    logLevel: "debug",
+  };
+}
+
+export function startServer(cfg: ServerConfig): string {
+  return \`[Local] Listening on \${cfg.host}:\${cfg.port} (max=\${cfg.maxConnections})\`;
+}
+`;
+
+const MERGE_DEMO_REMOTE = `export interface ServerConfig {
+  host: string;
+  port: number;
+  timeoutMs: number;
+  enableTls: boolean;
+  logLevel: "info" | "debug";
+}
+
+export function createConfig(): ServerConfig {
+  return {
+    host: "127.0.0.1",
+    port: 8443,
+    timeoutMs: 5000,
+    enableTls: true,
+    logLevel: "info",
+  };
+}
+
+export function startServer(cfg: ServerConfig): string {
+  const proto = cfg.enableTls ? "https" : "http";
+  return \`Listening on \${proto}://\${cfg.host}:\${cfg.port}\`;
+}
+`;
+
+interface MergeSessionState {
+  localFile: PaneFileState;
+  remoteFile: PaneFileState;
+  baseContent: string;
+  outputPath: string | null;
+  outputEncoding: string;
+  outputLineEnding: string;
+  chunks: MergeChunk[];
+  invokedFromCli: boolean;
+}
+
+export function App() {
+  const [screen, setScreen] = useState<"welcome" | "diff" | "merge">("welcome");
+  const [theme, setTheme] = useState<ThemeMode>("dark");
+  const [viewMode, setViewMode] = useState<ViewMode>("side-by-side");
+  const [syncScroll, setSyncScroll] = useState(true);
+  const [collapseUnchanged, setCollapseUnchanged] = useState(false);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [showGitModal, setShowGitModal] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [options, setOptions] = useState<DiffOptions>({
+    ignorePolicy: "none",
+    highlightPolicy: "chars",
+    algorithm: "myers",
+  });
+
+  const [leftFile, setLeftFile] = useState<PaneFileState>(() =>
+    makePane("Left", "", true)
+  );
+  const [rightFile, setRightFile] = useState<PaneFileState>(() =>
+    makePane("Right", "", true)
+  );
+
+  const [mergeSession, setMergeSession] = useState<MergeSessionState | null>(null);
+
+  const [welcomeLeftPath, setWelcomeLeftPath] = useState<string | null>(null);
+  const [welcomeRightPath, setWelcomeRightPath] = useState<string | null>(null);
+
+  const [diffResult, setDiffResult] = useState<DiffResult>(EMPTY_DIFF);
+  const [activeHunkId, setActiveHunkId] = useState<number | null>(null);
+
+  const diffSeqRef = useRef(0);
+  const jumpHandlerRef = useRef<((hunk: DiffHunk) => void) | null>(null);
+  const pendingAutoJumpRef = useRef(false);
+  const latestDiffRef = useRef<DiffResult>(EMPTY_DIFF);
+  const toastTimerRef = useRef<number>(0);
+
+  latestDiffRef.current = diffResult;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  const scheduleAutoJump = useCallback((firstHunk: DiffHunk) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        jumpHandlerRef.current?.(firstHunk);
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  const loadPathIntoPane = useCallback(
+    async (
+      side: "left" | "right",
+      path: string,
+      customTitle?: string | null
+    ) => {
+      try {
+        const payload = await readFile(path);
+        const state: PaneFileState = {
+          path: payload.path,
+          title: customTitle || payload.name,
+          content: payload.isBinary
+            ? `[Binary file: ${payload.sizeBytes} bytes — cannot display as text]`
+            : payload.content,
+          savedContent: payload.isBinary
+            ? `[Binary file: ${payload.sizeBytes} bytes — cannot display as text]`
+            : payload.content,
+          encoding: payload.encoding,
+          lineEnding: payload.lineEnding,
+          isBinary: payload.isBinary,
+          readonly: true,
+          mtimeMs: payload.mtimeMs,
+        };
+        pendingAutoJumpRef.current = true;
+        if (side === "left") {
+          setLeftFile(state);
+          setWelcomeLeftPath(path);
+        } else {
+          setRightFile(state);
+          setWelcomeRightPath(path);
+        }
+      } catch (err) {
+        showToast(`Failed to read file: ${String(err)}`);
+      }
+    },
+    [showToast]
+  );
+
+  // Initialize from CLI LaunchContext on boot (supports both 2-way diff and 3-way merge)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const ctx = await getLaunchContext();
+        if (!active) return;
+
+        if (ctx.mode === "three_way" && ctx.leftPath && ctx.rightPath) {
+          const [localPayload, remotePayload, basePayload, outPayload] =
+            await Promise.all([
+              readFile(ctx.leftPath),
+              readFile(ctx.rightPath),
+              ctx.basePath ? readFile(ctx.basePath) : Promise.resolve(null),
+              ctx.outputPath ? readFile(ctx.outputPath) : Promise.resolve(null),
+            ]);
+          if (!active) return;
+
+          const baseContent = basePayload?.exists ? basePayload.content : "";
+          const mergeRes = await computeMerge(
+            localPayload.content,
+            baseContent,
+            remotePayload.content,
+            { ignorePolicy: "none", highlightPolicy: "chars", algorithm: "myers" }
+          );
+          if (!active) return;
+
+          setMergeSession({
+            localFile: {
+              path: localPayload.path,
+              title: ctx.titleLeft || `Local (${localPayload.name})`,
+              content: localPayload.content,
+              savedContent: localPayload.content,
+              encoding: localPayload.encoding,
+              lineEnding: localPayload.lineEnding,
+              isBinary: localPayload.isBinary,
+              readonly: true,
+              mtimeMs: localPayload.mtimeMs,
+            },
+            remoteFile: {
+              path: remotePayload.path,
+              title: ctx.titleRight || `Remote (${remotePayload.name})`,
+              content: remotePayload.content,
+              savedContent: remotePayload.content,
+              encoding: remotePayload.encoding,
+              lineEnding: remotePayload.lineEnding,
+              isBinary: remotePayload.isBinary,
+              readonly: true,
+              mtimeMs: remotePayload.mtimeMs,
+            },
+            baseContent,
+            outputPath: ctx.outputPath,
+            outputEncoding:
+              outPayload?.encoding || localPayload.encoding || "UTF-8",
+            outputLineEnding:
+              outPayload?.lineEnding || localPayload.lineEnding || "LF",
+            chunks: mergeRes.chunks,
+            invokedFromCli: ctx.invokedFromCli,
+          });
+          setScreen("merge");
+          return;
+        }
+
+        if (ctx.mode === "two_way") {
+          pendingAutoJumpRef.current = true;
+          if (ctx.leftPath) {
+            await loadPathIntoPane("left", ctx.leftPath, ctx.titleLeft);
+          }
+          if (ctx.rightPath) {
+            await loadPathIntoPane("right", ctx.rightPath, ctx.titleRight);
+          }
+          setScreen("diff");
+        }
+      } catch (err) {
+        showToast(`Launch error: ${String(err)}`);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadPathIntoPane, showToast]);
+
+  // Native Tauri file drag-and-drop onto Left / Right halves (2-way diff)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type !== "drop") return;
+        const paths = event.payload.paths;
+        if (!paths || paths.length === 0) return;
+
+        pendingAutoJumpRef.current = true;
+        if (paths.length >= 2) {
+          Promise.all([
+            loadPathIntoPane("left", paths[0]),
+            loadPathIntoPane("right", paths[1]),
+          ]).then(() => setScreen("diff"));
+          return;
+        }
+
+        const logicalX = event.payload.position.x / (window.devicePixelRatio || 1);
+        const side: "left" | "right" =
+          logicalX < window.innerWidth / 2 ? "left" : "right";
+        loadPathIntoPane(side, paths[0]).then(() => {
+          setScreen((cur) => (cur === "diff" ? "diff" : cur));
+        });
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [loadPathIntoPane]);
+
+  // Update window document title
+  useEffect(() => {
+    if (screen === "merge" && mergeSession) {
+      const target =
+        mergeSession.outputPath?.split(/[\\/]/).pop() ?? "3-Way Merge";
+      document.title = `Merge: ${target} — Nice Diff`;
+    } else if (screen === "diff") {
+      document.title = `${leftFile.title} ⇄ ${rightFile.title} — Nice Diff`;
+    } else {
+      document.title = "Nice Diff";
+    }
+  }, [screen, leftFile.title, rightFile.title, mergeSession]);
+
+  // Recompute 2-way diff via Rust backend
+  useEffect(() => {
+    if (screen !== "diff") return;
+    const seq = ++diffSeqRef.current;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await computeDiff(leftFile.content, rightFile.content, options);
+        if (seq !== diffSeqRef.current) return;
+        setDiffResult(res);
+
+        if (res.hunks.length === 0) {
+          setActiveHunkId(null);
+          pendingAutoJumpRef.current = false;
+          return;
+        }
+
+        const shouldJumpFirst = pendingAutoJumpRef.current;
+        if (shouldJumpFirst) {
+          setActiveHunkId(res.hunks[0].id);
+          if (jumpHandlerRef.current) {
+            pendingAutoJumpRef.current = false;
+            scheduleAutoJump(res.hunks[0]);
+          }
+        } else {
+          setActiveHunkId((prev) => {
+            if (prev !== null && prev < res.hunks.length) return prev;
+            return res.hunks[0].id;
+          });
+        }
+      } catch (err) {
+        if (seq === diffSeqRef.current) {
+          showToast(`Diff error: ${String(err)}`);
+        }
+      }
+    }, 35);
+    return () => window.clearTimeout(timer);
+  }, [screen, leftFile.content, rightFile.content, options, showToast, scheduleAutoJump]);
+
+  const activeHunkIndex =
+    activeHunkId === null
+      ? -1
+      : diffResult.hunks.findIndex((h) => h.id === activeHunkId);
+
+  const navigateHunk = useCallback(
+    (delta: 1 | -1) => {
+      const hunks = diffResult.hunks;
+      if (hunks.length <= 1) return;
+      const curIdx =
+        activeHunkId === null
+          ? -1
+          : hunks.findIndex((h) => h.id === activeHunkId);
+      const nextIdx =
+        curIdx === -1
+          ? delta > 0
+            ? 0
+            : hunks.length - 1
+          : (curIdx + delta + hunks.length) % hunks.length;
+      const target = hunks[nextIdx];
+      setActiveHunkId(target.id);
+      jumpHandlerRef.current?.(target);
+    },
+    [diffResult.hunks, activeHunkId]
+  );
+
+  // IDEA Keyboard shortcuts for 2-way diff
+  useEffect(() => {
+    if (screen !== "diff") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F7" && !e.shiftKey) {
+        e.preventDefault();
+        navigateHunk(1);
+      } else if (e.key === "F7" && e.shiftKey) {
+        e.preventDefault();
+        navigateHunk(-1);
+      } else if (e.altKey && e.key === "ArrowDown") {
+        e.preventDefault();
+        navigateHunk(1);
+      } else if (e.altKey && e.key === "ArrowUp") {
+        e.preventDefault();
+        navigateHunk(-1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [screen, navigateHunk]);
+
+  const handlePickFile = useCallback(
+    async (side: "left" | "right", openDiffImmediately = false) => {
+      const picked = await pickFileDialog(
+        side === "left" ? "Select Left File" : "Select Right File"
+      );
+      if (!picked) return;
+      await loadPathIntoPane(side, picked);
+      if (openDiffImmediately) setScreen("diff");
+    },
+    [loadPathIntoPane]
+  );
+
+  const handleSwapSides = useCallback(() => {
+    pendingAutoJumpRef.current = true;
+    setLeftFile(rightFile);
+    setRightFile(leftFile);
+  }, [leftFile, rightFile]);
+
+  const handleReloadFiles = useCallback(async () => {
+    pendingAutoJumpRef.current = true;
+    if (leftFile.path) await loadPathIntoPane("left", leftFile.path, leftFile.title);
+    if (rightFile.path) await loadPathIntoPane("right", rightFile.path, rightFile.title);
+    showToast("Reloaded from disk");
+  }, [leftFile.path, leftFile.title, rightFile.path, rightFile.title, loadPathIntoPane, showToast]);
+
+  const handleLoadDemo = useCallback(() => {
+    pendingAutoJumpRef.current = true;
+    setLeftFile(makePane("DiffController.ts (Original)", DEMO_LEFT, true));
+    setRightFile(makePane("DiffController.ts (Modified)", DEMO_RIGHT, true));
+    setScreen("diff");
+  }, []);
+
+  const handleLoadMergeDemo = useCallback(async () => {
+    try {
+      const res = await computeMerge(
+        MERGE_DEMO_LOCAL,
+        MERGE_DEMO_BASE,
+        MERGE_DEMO_REMOTE,
+        { ignorePolicy: "none", highlightPolicy: "chars", algorithm: "myers" }
+      );
+      setMergeSession({
+        localFile: makePane("Local (Yours) — server.ts", MERGE_DEMO_LOCAL, true),
+        remoteFile: makePane("Remote (Theirs) — server.ts", MERGE_DEMO_REMOTE, true),
+        baseContent: MERGE_DEMO_BASE,
+        outputPath: null,
+        outputEncoding: "UTF-8",
+        outputLineEnding: "LF",
+        chunks: res.chunks,
+        invokedFromCli: false,
+      });
+      setScreen("merge");
+    } catch (err) {
+      showToast(`Failed to open merge demo: ${String(err)}`);
+    }
+  }, [showToast]);
+
+  const handleOpenBlankScratch = useCallback(() => {
+    pendingAutoJumpRef.current = false;
+    setLeftFile(makePane("Left (Paste Text)", "", false));
+    setRightFile(makePane("Right (Paste Text)", "", false));
+    setScreen("diff");
+  }, []);
+
+  const handleApplyMerge = useCallback(
+    async (mergedContent: string) => {
+      if (!mergeSession) return;
+      try {
+        if (mergeSession.outputPath) {
+          await saveFile(
+            mergeSession.outputPath,
+            mergedContent,
+            mergeSession.outputLineEnding,
+            mergeSession.outputEncoding
+          );
+        }
+        if (mergeSession.invokedFromCli) {
+          await exitApp(0, true);
+        } else {
+          showToast(
+            mergeSession.outputPath
+              ? `Saved merged result to ${mergeSession.outputPath}`
+              : "Merge applied successfully (Demo mode)"
+          );
+        }
+      } catch (err) {
+        showToast(`Failed to save merge result: ${String(err)}`);
+      }
+    },
+    [mergeSession, showToast]
+  );
+
+  const handleAbortMerge = useCallback(async () => {
+    if (mergeSession?.invokedFromCli) {
+      await exitApp(1, false);
+    } else {
+      setScreen("welcome");
+    }
+  }, [mergeSession]);
+
+  const handleRegisterJump = useCallback(
+    (fn: (hunk: DiffHunk) => void) => {
+      jumpHandlerRef.current = fn;
+      if (pendingAutoJumpRef.current && latestDiffRef.current.hunks.length > 0) {
+        pendingAutoJumpRef.current = false;
+        scheduleAutoJump(latestDiffRef.current.hunks[0]);
+      }
+    },
+    [scheduleAutoJump]
+  );
+
+  return (
+    <div className="app-shell">
+      {screen === "diff" && (
+        <Toolbar
+          totalHunks={diffResult.stats.totalHunks}
+          activeHunkIndex={activeHunkIndex}
+          viewMode={viewMode}
+          options={options}
+          syncScroll={syncScroll}
+          collapseUnchanged={collapseUnchanged}
+          wordWrap={wordWrap}
+          theme={theme}
+          canReload={Boolean(leftFile.path || rightFile.path)}
+          onPrevDiff={() => navigateHunk(-1)}
+          onNextDiff={() => navigateHunk(1)}
+          onViewModeChange={setViewMode}
+          onOptionsChange={(patch) => setOptions((prev) => ({ ...prev, ...patch }))}
+          onToggleSyncScroll={() => setSyncScroll((v) => !v)}
+          onToggleCollapseUnchanged={() => setCollapseUnchanged((v) => !v)}
+          onToggleWordWrap={() => setWordWrap((v) => !v)}
+          onSwapSides={handleSwapSides}
+          onReloadFiles={handleReloadFiles}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onOpenGitModal={() => setShowGitModal(true)}
+          onReturnWelcome={() => setScreen("welcome")}
+        />
+      )}
+
+      {screen === "welcome" && (
+        <EmptyWelcome
+          leftPath={welcomeLeftPath}
+          rightPath={welcomeRightPath}
+          onPickLeft={() => handlePickFile("left", false)}
+          onPickRight={() => handlePickFile("right", false)}
+          onCompareSelected={() => {
+            pendingAutoJumpRef.current = true;
+            setScreen("diff");
+          }}
+          onOpenBlankScratch={handleOpenBlankScratch}
+          onLoadDemo={handleLoadDemo}
+          onLoadMergeDemo={() => void handleLoadMergeDemo()}
+          onOpenGitSetup={() => setShowGitModal(true)}
+        />
+      )}
+
+      {screen === "diff" && (
+        <DiffWorkspace
+          leftFile={leftFile}
+          rightFile={rightFile}
+          diffResult={diffResult}
+          activeHunkId={activeHunkId}
+          viewMode={viewMode}
+          highlightPolicy={options.highlightPolicy}
+          theme={theme}
+          syncScroll={syncScroll}
+          collapseUnchanged={collapseUnchanged}
+          wordWrap={wordWrap}
+          onLeftContentChange={(next) =>
+            setLeftFile((prev) => ({ ...prev, content: next }))
+          }
+          onRightContentChange={(next) =>
+            setRightFile((prev) => ({ ...prev, content: next }))
+          }
+          onPickLeftFile={() => handlePickFile("left", true)}
+          onPickRightFile={() => handlePickFile("right", true)}
+          onSelectHunk={(h) => setActiveHunkId(h.id)}
+          onRegisterJumpHandler={handleRegisterJump}
+        />
+      )}
+
+      {screen === "merge" && mergeSession && (
+        <MergeWorkspace
+          localFile={mergeSession.localFile}
+          remoteFile={mergeSession.remoteFile}
+          baseContent={mergeSession.baseContent}
+          outputPath={mergeSession.outputPath}
+          outputEncoding={mergeSession.outputEncoding}
+          outputLineEnding={mergeSession.outputLineEnding}
+          initialChunks={mergeSession.chunks}
+          invokedFromCli={mergeSession.invokedFromCli}
+          theme={theme}
+          syncScroll={syncScroll}
+          wordWrap={wordWrap}
+          onToggleSyncScroll={() => setSyncScroll((v) => !v)}
+          onToggleWordWrap={() => setWordWrap((v) => !v)}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onOpenGitModal={() => setShowGitModal(true)}
+          onReturnWelcome={() => setScreen("welcome")}
+          onApplyMerge={handleApplyMerge}
+          onAbortMerge={handleAbortMerge}
+        />
+      )}
+
+      {showGitModal && <GitSetupModal onClose={() => setShowGitModal(false)} />}
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+export default App;

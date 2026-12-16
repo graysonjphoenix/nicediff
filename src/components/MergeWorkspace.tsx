@@ -1,0 +1,945 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Extension } from "@codemirror/state";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  Home,
+  Link2,
+  Lock,
+  Moon,
+  Redo2,
+  Search,
+  Sun,
+  Terminal,
+  Undo2,
+  Wand2,
+  WrapText,
+  XCircle,
+} from "lucide-react";
+import type {
+  DiffHunk,
+  MergeChunk,
+  PaneFileState,
+  ThemeMode,
+} from "../types/diff";
+import { detectLanguageMeta, loadLanguageExtension } from "../utils/language";
+import { buildLineRangeChange } from "../utils/applyHunk";
+import { CodeEditorPane, type EditorPaneHandle } from "./CodeEditorPane";
+import {
+  MergeConnectorGutter,
+  type LiveMergeChunk,
+} from "./MergeConnectorGutter";
+import { OverviewRuler } from "./OverviewRuler";
+
+export interface MergeWorkspaceProps {
+  localFile: PaneFileState;
+  remoteFile: PaneFileState;
+  baseContent: string;
+  outputPath: string | null;
+  outputEncoding: string;
+  outputLineEnding: string;
+  initialChunks: MergeChunk[];
+  invokedFromCli: boolean;
+  theme: ThemeMode;
+  syncScroll: boolean;
+  wordWrap: boolean;
+  onToggleSyncScroll: () => void;
+  onToggleWordWrap: () => void;
+  onToggleTheme: () => void;
+  onOpenGitModal: () => void;
+  onReturnWelcome: () => void;
+  onApplyMerge: (mergedContent: string) => Promise<void>;
+  onAbortMerge: () => Promise<void>;
+}
+
+function toLiveChunks(chunks: MergeChunk[]): LiveMergeChunk[] {
+  return chunks.map((c) => ({
+    ...c,
+    resultStart: c.baseStart,
+    resultEnd: c.baseEnd,
+    leftResolved: c.kind === "right_only",
+    rightResolved: c.kind === "left_only",
+    leftApplied: false,
+    rightApplied: false,
+  }));
+}
+
+function getLinesSlice(text: string, start: number, end: number): string[] {
+  if (text === "" || end <= start) return [];
+  return text.split("\n").slice(start, end);
+}
+
+function chunkKindToHunkKind(
+  chunk: LiveMergeChunk,
+  forSide: "left" | "center" | "right"
+): DiffHunk["kind"] {
+  if (chunk.kind === "conflict") return "conflict";
+  if (forSide === "left") {
+    if (chunk.baseEnd === chunk.baseStart && chunk.leftEnd > chunk.leftStart) {
+      return "insert";
+    }
+    if (chunk.leftEnd === chunk.leftStart && chunk.baseEnd > chunk.baseStart) {
+      return "delete";
+    }
+    return "modify";
+  }
+  if (forSide === "right") {
+    if (chunk.baseEnd === chunk.baseStart && chunk.rightEnd > chunk.rightStart) {
+      return "insert";
+    }
+    if (chunk.rightEnd === chunk.rightStart && chunk.baseEnd > chunk.baseStart) {
+      return "delete";
+    }
+    return "modify";
+  }
+  return "modify";
+}
+
+export function MergeWorkspace({
+  localFile,
+  remoteFile,
+  baseContent,
+  outputPath,
+  outputEncoding,
+  outputLineEnding,
+  initialChunks,
+  invokedFromCli,
+  theme,
+  syncScroll,
+  wordWrap,
+  onToggleSyncScroll,
+  onToggleWordWrap,
+  onToggleTheme,
+  onOpenGitModal,
+  onReturnWelcome,
+  onApplyMerge,
+  onAbortMerge,
+}: MergeWorkspaceProps) {
+  const localPaneRef = useRef<EditorPaneHandle | null>(null);
+  const centerPaneRef = useRef<EditorPaneHandle | null>(null);
+  const remotePaneRef = useRef<EditorPaneHandle | null>(null);
+
+  const [resultContent, setResultContent] = useState(baseContent);
+  const [chunks, setChunks] = useState<LiveMergeChunk[]>(() =>
+    toLiveChunks(initialChunks)
+  );
+  const [activeChunkId, setActiveChunkId] = useState<number | null>(null);
+  const [redrawTick, setRedrawTick] = useState(0);
+  const [confirmUnresolved, setConfirmUnresolved] = useState(false);
+
+  const rafRef = useRef<number | null>(null);
+  const internalChunkEditRef = useRef(false);
+  const syncLockRef = useRef<{
+    source: "left" | "center" | "right" | null;
+    timer: number;
+  }>({ source: null, timer: 0 });
+  const emptyExpandedSet = useMemo(() => new Set<string>(), []);
+
+  // Re-initialize when a new merge session loads
+  useEffect(() => {
+    setResultContent(baseContent);
+    const live = toLiveChunks(initialChunks);
+    setChunks(live);
+    const firstConflict = live.find((c) => c.kind === "conflict") ?? live[0] ?? null;
+    setActiveChunkId(firstConflict ? firstConflict.id : null);
+
+    if (firstConflict) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          localPaneRef.current?.scrollToLine(firstConflict.leftStart, "center");
+          centerPaneRef.current?.scrollToLine(firstConflict.resultStart, "center");
+          remotePaneRef.current?.scrollToLine(firstConflict.rightStart, "center");
+          setRedrawTick((t) => t + 1);
+        });
+      });
+    }
+  }, [baseContent, initialChunks]);
+
+  const scheduleRedraw = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      setRedrawTick((t) => t + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    scheduleRedraw();
+  }, [chunks, activeChunkId, wordWrap, resultContent, scheduleRedraw]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (syncLockRef.current.timer) window.clearTimeout(syncLockRef.current.timer);
+    };
+  }, []);
+
+  // Lazy load syntax grammar from outputPath or localFile
+  const langMeta = useMemo(
+    () => detectLanguageMeta(outputPath ?? localFile.path ?? localFile.title),
+    [outputPath, localFile.path, localFile.title]
+  );
+  const [langExt, setLangExt] = useState<Extension | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadLanguageExtension(langMeta.key).then((ext) => {
+      if (!cancelled) setLangExt(ext);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [langMeta.key]);
+
+  // Derived unresolved collections
+  const unresolvedChunks = useMemo(
+    () => chunks.filter((c) => !c.leftResolved || !c.rightResolved),
+    [chunks]
+  );
+  const unresolvedConflicts = useMemo(
+    () => unresolvedChunks.filter((c) => c.kind === "conflict"),
+    [unresolvedChunks]
+  );
+  const simpleResolvableCount = useMemo(
+    () => unresolvedChunks.filter((c) => c.kind !== "conflict").length,
+    [unresolvedChunks]
+  );
+
+  // Build CodeMirror diff decorations for each of the 3 panes
+  const localHunks = useMemo<DiffHunk[]>(
+    () =>
+      chunks
+        .filter((c) => !c.leftResolved)
+        .map((c) => ({
+          id: c.id,
+          kind: chunkKindToHunkKind(c, "left"),
+          leftStart: c.leftStart,
+          leftEnd: c.leftEnd,
+          rightStart: c.resultStart,
+          rightEnd: c.resultEnd,
+          leftInline: [],
+          rightInline: [],
+        })),
+    [chunks]
+  );
+
+  const centerHunks = useMemo<DiffHunk[]>(
+    () =>
+      unresolvedChunks.map((c) => ({
+        id: c.id,
+        kind: chunkKindToHunkKind(c, "center"),
+        leftStart: c.resultStart,
+        leftEnd: c.resultEnd,
+        rightStart: c.resultStart,
+        rightEnd: c.resultEnd,
+        leftInline: [],
+        rightInline: [],
+      })),
+    [unresolvedChunks]
+  );
+
+  const remoteHunks = useMemo<DiffHunk[]>(
+    () =>
+      chunks
+        .filter((c) => !c.rightResolved)
+        .map((c) => ({
+          id: c.id,
+          kind: chunkKindToHunkKind(c, "right"),
+          leftStart: c.resultStart,
+          leftEnd: c.resultEnd,
+          rightStart: c.rightStart,
+          rightEnd: c.rightEnd,
+          leftInline: [],
+          rightInline: [],
+        })),
+    [chunks]
+  );
+
+  // Jump all 3 panes to a merge chunk
+  const jumpToChunk = useCallback(
+    (chunk: LiveMergeChunk) => {
+      setActiveChunkId(chunk.id);
+      syncLockRef.current.source = "center";
+      window.clearTimeout(syncLockRef.current.timer);
+      localPaneRef.current?.scrollToLine(chunk.leftStart, "center");
+      centerPaneRef.current?.scrollToLine(chunk.resultStart, "center");
+      remotePaneRef.current?.scrollToLine(chunk.rightStart, "center");
+      syncLockRef.current.timer = window.setTimeout(() => {
+        syncLockRef.current.source = null;
+        scheduleRedraw();
+      }, 95);
+      scheduleRedraw();
+    },
+    [scheduleRedraw]
+  );
+
+  // Navigation between unresolved chunks (disabled when <= 1)
+  const navigateUnresolved = useCallback(
+    (delta: 1 | -1) => {
+      if (unresolvedChunks.length <= 1) return;
+      const curIdx = unresolvedChunks.findIndex((c) => c.id === activeChunkId);
+      const nextIdx =
+        curIdx === -1
+          ? delta > 0
+            ? 0
+            : unresolvedChunks.length - 1
+          : (curIdx + delta + unresolvedChunks.length) % unresolvedChunks.length;
+      jumpToChunk(unresolvedChunks[nextIdx]);
+    },
+    [unresolvedChunks, activeChunkId, jumpToChunk]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F7" && !e.shiftKey) {
+        e.preventDefault();
+        navigateUnresolved(1);
+      } else if (e.key === "F7" && e.shiftKey) {
+        e.preventDefault();
+        navigateUnresolved(-1);
+      } else if (e.altKey && e.key === "ArrowDown") {
+        e.preventDefault();
+        navigateUnresolved(1);
+      } else if (e.altKey && e.key === "ArrowUp") {
+        e.preventDefault();
+        navigateUnresolved(-1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigateUnresolved]);
+
+  // 3-Way synchronized scrolling using proportional ratio / line alignment
+  const syncFromPane = useCallback(
+    (source: "left" | "center" | "right") => {
+      scheduleRedraw();
+      if (!syncScroll) return;
+      if (syncLockRef.current.source && syncLockRef.current.source !== source) {
+        return;
+      }
+
+      const mapPane = {
+        left: localPaneRef.current,
+        center: centerPaneRef.current,
+        right: remotePaneRef.current,
+      };
+      const srcView = mapPane[source]?.getView();
+      if (!srcView) return;
+
+      syncLockRef.current.source = source;
+      window.clearTimeout(syncLockRef.current.timer);
+      syncLockRef.current.timer = window.setTimeout(() => {
+        syncLockRef.current.source = null;
+      }, 65);
+
+      const srcDom = srcView.scrollDOM;
+      const srcMax = Math.max(1, srcDom.scrollHeight - srcDom.clientHeight);
+      const ratio = Math.max(0, Math.min(1, srcDom.scrollTop / srcMax));
+
+      for (const key of ["left", "center", "right"] as const) {
+        if (key === source) continue;
+        const dstView = mapPane[key]?.getView();
+        if (!dstView) continue;
+        const dstDom = dstView.scrollDOM;
+        const dstMax = Math.max(0, dstDom.scrollHeight - dstDom.clientHeight);
+        const nextTop = ratio * dstMax;
+        if (Math.abs(dstDom.scrollTop - nextTop) > 0.5) {
+          dstDom.scrollTop = nextTop;
+        }
+      }
+      scheduleRedraw();
+    },
+    [syncScroll, scheduleRedraw]
+  );
+
+  // Track manual line additions/deletions inside Center Result pane
+  const handleCenterLineDelta = useCallback(
+    ({ fromLine, toLine, lineDelta }: { fromLine: number; toLine: number; lineDelta: number }) => {
+      if (internalChunkEditRef.current || lineDelta === 0) return;
+      setChunks((prev) =>
+        prev.map((c) => {
+          if (toLine < c.resultStart) {
+            return {
+              ...c,
+              resultStart: Math.max(0, c.resultStart + lineDelta),
+              resultEnd: Math.max(0, c.resultEnd + lineDelta),
+            };
+          }
+          if (fromLine <= c.resultEnd && toLine >= c.resultStart) {
+            return {
+              ...c,
+              resultEnd: Math.max(c.resultStart, c.resultEnd + lineDelta),
+            };
+          }
+          return c;
+        })
+      );
+    },
+    []
+  );
+
+  // Accept Left (>>) or Accept Right (<<) on a chunk
+  const handleAcceptSide = useCallback(
+    (side: "left" | "right", targetChunk: LiveMergeChunk) => {
+      const centerView = centerPaneRef.current?.getView();
+      if (!centerView) return;
+
+      const sourceLines =
+        side === "left"
+          ? getLinesSlice(localFile.content, targetChunk.leftStart, targetChunk.leftEnd)
+          : getLinesSlice(remoteFile.content, targetChunk.rightStart, targetChunk.rightEnd);
+
+      const otherAlreadyApplied =
+        side === "left" ? targetChunk.rightApplied : targetChunk.leftApplied;
+
+      const replaceStart = otherAlreadyApplied
+        ? targetChunk.resultEnd
+        : targetChunk.resultStart;
+      const replaceEnd = targetChunk.resultEnd;
+
+      const changeSpec = buildLineRangeChange(
+        centerView.state.doc,
+        replaceStart,
+        replaceEnd,
+        sourceLines
+      );
+
+      internalChunkEditRef.current = true;
+      centerPaneRef.current?.applyChanges(changeSpec);
+      internalChunkEditRef.current = false;
+
+      const oldSpan = replaceEnd - replaceStart;
+      const delta = sourceLines.length - oldSpan;
+
+      setChunks((prev) =>
+        prev.map((c) => {
+          if (c.id === targetChunk.id) {
+            const newEnd = otherAlreadyApplied
+              ? c.resultEnd + sourceLines.length
+              : c.resultStart + sourceLines.length;
+            const markBoth = c.kind === "both_same";
+            return {
+              ...c,
+              resultEnd: newEnd,
+              leftResolved: side === "left" || markBoth ? true : c.leftResolved,
+              rightResolved: side === "right" || markBoth ? true : c.rightResolved,
+              leftApplied: side === "left" ? true : c.leftApplied,
+              rightApplied: side === "right" ? true : c.rightApplied,
+            };
+          }
+          if (c.id > targetChunk.id) {
+            return {
+              ...c,
+              resultStart: Math.max(0, c.resultStart + delta),
+              resultEnd: Math.max(0, c.resultEnd + delta),
+            };
+          }
+          return c;
+        })
+      );
+    },
+    [localFile.content, remoteFile.content]
+  );
+
+  // Ignore Left or Right change (×)
+  const handleIgnoreSide = useCallback(
+    (side: "left" | "right", targetChunk: LiveMergeChunk) => {
+      setChunks((prev) =>
+        prev.map((c) => {
+          if (c.id !== targetChunk.id) return c;
+          const markBoth = c.kind === "both_same";
+          return {
+            ...c,
+            leftResolved: side === "left" || markBoth ? true : c.leftResolved,
+            rightResolved: side === "right" || markBoth ? true : c.rightResolved,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  // IDEA Magic Wand: Resolve all non-conflicting changes in one atomic transaction
+  const handleResolveSimpleConflicts = useCallback(() => {
+    const centerView = centerPaneRef.current?.getView();
+    if (!centerView) return;
+
+    const toResolve = chunks.filter(
+      (c) => c.kind !== "conflict" && (!c.leftResolved || !c.rightResolved)
+    );
+    if (toResolve.length === 0) return;
+
+    // Apply edits from bottom to top so earlier line numbers stay exact inside one transaction
+    const sortedDesc = [...toResolve].sort((a, b) => b.resultStart - a.resultStart);
+    const changeSpecs = sortedDesc.map((c) => {
+      const replacement =
+        c.kind === "right_only"
+          ? getLinesSlice(remoteFile.content, c.rightStart, c.rightEnd)
+          : getLinesSlice(localFile.content, c.leftStart, c.leftEnd);
+      return buildLineRangeChange(
+        centerView.state.doc,
+        c.resultStart,
+        c.resultEnd,
+        replacement
+      );
+    });
+
+    internalChunkEditRef.current = true;
+    centerPaneRef.current?.applyChanges(changeSpecs);
+    internalChunkEditRef.current = false;
+
+    // Update all chunk ranges forward with cumulative line delta
+    let cumulativeDelta = 0;
+    const nextChunks: LiveMergeChunk[] = chunks.map((c) => {
+      const shiftedStart = Math.max(0, c.resultStart + cumulativeDelta);
+      const shiftedEnd = Math.max(shiftedStart, c.resultEnd + cumulativeDelta);
+
+      if (c.kind !== "conflict" && (!c.leftResolved || !c.rightResolved)) {
+        const replacementLen =
+          c.kind === "right_only"
+            ? c.rightEnd - c.rightStart
+            : c.leftEnd - c.leftStart;
+        const delta = replacementLen - (c.resultEnd - c.resultStart);
+        cumulativeDelta += delta;
+        return {
+          ...c,
+          resultStart: shiftedStart,
+          resultEnd: shiftedStart + replacementLen,
+          leftResolved: true,
+          rightResolved: true,
+          leftApplied: c.kind !== "right_only",
+          rightApplied: c.kind === "right_only",
+        };
+      }
+
+      return {
+        ...c,
+        resultStart: shiftedStart,
+        resultEnd: shiftedEnd,
+      };
+    });
+
+    setChunks(nextChunks);
+
+    const nextConflict = nextChunks.find(
+      (c) => !c.leftResolved || !c.rightResolved
+    );
+    if (nextConflict) {
+      requestAnimationFrame(() => jumpToChunk(nextConflict));
+    }
+  }, [chunks, localFile.content, remoteFile.content, jumpToChunk]);
+
+  const handleApplyClick = useCallback(() => {
+    if (unresolvedConflicts.length > 0) {
+      setConfirmUnresolved(true);
+      return;
+    }
+    void onApplyMerge(resultContent);
+  }, [unresolvedConflicts.length, onApplyMerge, resultContent]);
+
+  const activeUnresolvedIdx = unresolvedChunks.findIndex(
+    (c) => c.id === activeChunkId
+  );
+
+  const maxLines = Math.max(
+    1,
+    localFile.content.split("\n").length,
+    resultContent.split("\n").length,
+    remoteFile.content.split("\n").length
+  );
+
+  return (
+    <>
+      {/* IDEA-Style 3-Way Merge Toolbar */}
+      <header className="toolbar">
+        <div className="toolbar-group">
+          {!invokedFromCli && (
+            <>
+              <button
+                type="button"
+                className="tb-btn icon-only"
+                title="Welcome / Home"
+                onClick={onReturnWelcome}
+              >
+                <Home size={15} />
+              </button>
+              <div className="toolbar-divider" />
+            </>
+          )}
+
+          <button
+            type="button"
+            className="tb-btn icon-only"
+            title={
+              unresolvedChunks.length <= 1
+                ? "Previous Change (unavailable: fewer than 2 remaining)"
+                : "Previous Unresolved Change (Shift+F7 / Alt+Up)"
+            }
+            disabled={unresolvedChunks.length <= 1}
+            onClick={() => navigateUnresolved(-1)}
+          >
+            <ArrowUp size={15} />
+          </button>
+          <button
+            type="button"
+            className="tb-btn icon-only"
+            title={
+              unresolvedChunks.length <= 1
+                ? "Next Change (unavailable: fewer than 2 remaining)"
+                : "Next Unresolved Change (F7 / Alt+Down)"
+            }
+            disabled={unresolvedChunks.length <= 1}
+            onClick={() => navigateUnresolved(1)}
+          >
+            <ArrowDown size={15} />
+          </button>
+
+          <span className="hunk-counter">
+            {unresolvedChunks.length === 0
+              ? "Done"
+              : `${activeUnresolvedIdx >= 0 ? activeUnresolvedIdx + 1 : 1} / ${unresolvedChunks.length}`}
+          </span>
+
+          <div className="toolbar-divider" />
+
+          {unresolvedConflicts.length > 0 ? (
+            <span className="conflict-pill">
+              <AlertTriangle size={12} />
+              {unresolvedConflicts.length}{" "}
+              {unresolvedConflicts.length === 1 ? "conflict" : "conflicts"}
+            </span>
+          ) : unresolvedChunks.length === 0 ? (
+            <span className="resolved-pill">
+              <CheckCircle2 size={12} />
+              All resolved
+            </span>
+          ) : (
+            <span className="resolved-pill">
+              0 conflicts · {unresolvedChunks.length} auto-resolvable
+            </span>
+          )}
+
+          <div className="toolbar-divider" />
+
+          <button
+            type="button"
+            className="tb-btn magic-btn"
+            disabled={simpleResolvableCount === 0}
+            title="Automatically apply all non-conflicting changes (IDEA Magic Wand)"
+            onClick={handleResolveSimpleConflicts}
+          >
+            <Wand2 size={14} />
+            Resolve Non-Conflicting ({simpleResolvableCount})
+          </button>
+        </div>
+
+        <div className="toolbar-group">
+          <button
+            type="button"
+            className={`tb-btn icon-only${syncScroll ? " active" : ""}`}
+            title="Synchronize Scrolling"
+            onClick={onToggleSyncScroll}
+          >
+            <Link2 size={15} />
+          </button>
+          <button
+            type="button"
+            className={`tb-btn icon-only${wordWrap ? " active" : ""}`}
+            title="Toggle Soft Wraps"
+            onClick={onToggleWordWrap}
+          >
+            <WrapText size={15} />
+          </button>
+          <button
+            type="button"
+            className="tb-btn"
+            title="Configure CLI, git difftool & git mergetool"
+            onClick={onOpenGitModal}
+          >
+            <Terminal size={14} />
+            Git / CLI
+          </button>
+          <button
+            type="button"
+            className="tb-btn icon-only"
+            title={`Switch to ${theme === "dark" ? "IntelliJ Light" : "Darcula Dark"} theme`}
+            onClick={onToggleTheme}
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+
+          <div className="toolbar-divider" />
+
+          <button
+            type="button"
+            className="tb-btn"
+            title="Abort merge without saving (exit code 1 for git mergetool)"
+            onClick={() => void onAbortMerge()}
+          >
+            <XCircle size={14} />
+            Abort
+          </button>
+
+          <button
+            type="button"
+            className="tb-btn apply-primary"
+            title={
+              outputPath
+                ? `Save merged result to ${outputPath} and finish`
+                : "Finish merge"
+            }
+            onClick={handleApplyClick}
+          >
+            <Check size={14} />
+            Apply &amp; Finish
+          </button>
+        </div>
+      </header>
+
+      {/* 3-Column Pane Headers */}
+      <div className="pane-headers-row">
+        <div className="pane-header">
+          <div className="pane-title-group">
+            <span className="readonly-badge" title="Read-only Local (Yours)">
+              <Lock size={10} />
+            </span>
+            <span className="pane-filename">{localFile.title}</span>
+          </div>
+          <div className="pane-actions">
+            <button
+              type="button"
+              className="mini-btn"
+              title="Find in Local"
+              onClick={() => localPaneRef.current?.triggerSearch()}
+            >
+              <Search size={12} />
+            </button>
+          </div>
+        </div>
+
+        <div className="pane-header-merge-spacer" />
+
+        <div className="pane-header">
+          <div className="pane-title-group">
+            <span className="pane-filename">Result (Merged)</span>
+            {outputPath && (
+              <span className="pane-path" title={outputPath}>
+                {outputPath}
+              </span>
+            )}
+          </div>
+          <div className="pane-actions">
+            <button
+              type="button"
+              className="mini-btn"
+              title="Find in Result"
+              onClick={() => centerPaneRef.current?.triggerSearch()}
+            >
+              <Search size={12} />
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              title="Undo Result (Cmd/Ctrl+Z)"
+              onClick={() => centerPaneRef.current?.triggerUndo()}
+            >
+              <Undo2 size={12} />
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              title="Redo Result (Cmd/Ctrl+Shift+Z)"
+              onClick={() => centerPaneRef.current?.triggerRedo()}
+            >
+              <Redo2 size={12} />
+            </button>
+          </div>
+        </div>
+
+        <div className="pane-header-merge-spacer" />
+
+        <div className="pane-header">
+          <div className="pane-title-group">
+            <span className="readonly-badge" title="Read-only Remote (Theirs)">
+              <Lock size={10} />
+            </span>
+            <span className="pane-filename">{remoteFile.title}</span>
+          </div>
+          <div className="pane-actions">
+            <button
+              type="button"
+              className="mini-btn"
+              title="Find in Remote"
+              onClick={() => remotePaneRef.current?.triggerSearch()}
+            >
+              <Search size={12} />
+            </button>
+          </div>
+        </div>
+
+        <div className="pane-header-ruler-spacer" />
+      </div>
+
+      {/* 3-Pane Merge Canvas */}
+      <main className="workspace-body">
+        <CodeEditorPane
+          ref={localPaneRef}
+          side="left"
+          content={localFile.content}
+          languageExtension={langExt}
+          theme={theme}
+          readOnly={true}
+          wordWrap={wordWrap}
+          hunks={localHunks}
+          equalBlocks={[]}
+          activeHunkId={activeChunkId}
+          highlightPolicy="lines"
+          collapseUnchanged={false}
+          expandedBlocks={emptyExpandedSet}
+          onExpandBlock={() => {}}
+          onChange={() => {}}
+          onScroll={() => syncFromPane("left")}
+          onSaveShortcut={() => {}}
+        />
+
+        <MergeConnectorGutter
+          side="left"
+          chunks={chunks}
+          activeChunkId={activeChunkId}
+          leftPaneRef={localPaneRef}
+          rightPaneRef={centerPaneRef}
+          redrawTick={redrawTick}
+          onAccept={(c) => handleAcceptSide("left", c)}
+          onIgnore={(c) => handleIgnoreSide("left", c)}
+          onSelectChunk={jumpToChunk}
+        />
+
+        <CodeEditorPane
+          ref={centerPaneRef}
+          side="left"
+          content={resultContent}
+          languageExtension={langExt}
+          theme={theme}
+          readOnly={false}
+          wordWrap={wordWrap}
+          hunks={centerHunks}
+          equalBlocks={[]}
+          activeHunkId={activeChunkId}
+          highlightPolicy="lines"
+          collapseUnchanged={false}
+          expandedBlocks={emptyExpandedSet}
+          onExpandBlock={() => {}}
+          onChange={setResultContent}
+          onUserLineDelta={handleCenterLineDelta}
+          onScroll={() => syncFromPane("center")}
+          onSaveShortcut={handleApplyClick}
+        />
+
+        <MergeConnectorGutter
+          side="right"
+          chunks={chunks}
+          activeChunkId={activeChunkId}
+          leftPaneRef={centerPaneRef}
+          rightPaneRef={remotePaneRef}
+          redrawTick={redrawTick}
+          onAccept={(c) => handleAcceptSide("right", c)}
+          onIgnore={(c) => handleIgnoreSide("right", c)}
+          onSelectChunk={jumpToChunk}
+        />
+
+        <CodeEditorPane
+          ref={remotePaneRef}
+          side="right"
+          content={remoteFile.content}
+          languageExtension={langExt}
+          theme={theme}
+          readOnly={true}
+          wordWrap={wordWrap}
+          hunks={remoteHunks}
+          equalBlocks={[]}
+          activeHunkId={activeChunkId}
+          highlightPolicy="lines"
+          collapseUnchanged={false}
+          expandedBlocks={emptyExpandedSet}
+          onExpandBlock={() => {}}
+          onChange={() => {}}
+          onScroll={() => syncFromPane("right")}
+          onSaveShortcut={() => {}}
+        />
+
+        <OverviewRuler
+          hunks={centerHunks}
+          totalLines={maxLines}
+          activeHunkId={activeChunkId}
+          onSelectHunk={(h) => {
+            const target = chunks.find((c) => c.id === h.id);
+            if (target) jumpToChunk(target);
+          }}
+        />
+      </main>
+
+      {/* Bottom Status Bar */}
+      <footer className="status-bar">
+        <div className="status-group">
+          <span>
+            3-Way Merge · {langMeta.label} · {outputEncoding} · {outputLineEnding}
+          </span>
+        </div>
+        <div className="status-group">
+          <span>
+            {unresolvedChunks.length === 0
+              ? "All changes resolved — click Apply & Finish to save"
+              : `${unresolvedConflicts.length} conflicts · ${simpleResolvableCount} non-conflicting remaining`}
+          </span>
+        </div>
+      </footer>
+
+      {/* Confirmation dialog if unresolved conflicts remain */}
+      {confirmUnresolved && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setConfirmUnresolved(false)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h3>Unresolved Conflicts Remaining</h3>
+            </div>
+            <div className="modal-body">
+              <p style={{ margin: 0, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                There {unresolvedConflicts.length === 1 ? "is" : "are"} still{" "}
+                <strong>{unresolvedConflicts.length}</strong> unresolved{" "}
+                {unresolvedConflicts.length === 1 ? "conflict" : "conflicts"}.
+                Save the current Result pane anyway?
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => setConfirmUnresolved(false)}
+                >
+                  Continue Resolving
+                </button>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={() => {
+                    setConfirmUnresolved(false);
+                    void onApplyMerge(resultContent);
+                  }}
+                >
+                  Save &amp; Apply Anyway
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
