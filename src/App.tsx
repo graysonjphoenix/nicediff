@@ -56,85 +56,92 @@ function makePane(
   };
 }
 
-const DEMO_LEFT = `// 顶部未变更区域：验证默认自动跳转到第一个差异处
-import { Logger } from "./logger";
-import { EventBus } from "./events";
-import { Metrics } from "./metrics";
+const DEMO_LEFT = `import { Scheduler, TaskOptions } from "./scheduler";
+import { MetricsCollector } from "./metrics";
 
-const APP_NAME = "Nice Diff";
-const DEFAULT_TIMEOUT = 3000;
-const MAX_RETRIES = 3;
-
-export function formatHeader(name: string): string {
-  return \`[\${APP_NAME}] \${name}\`;
-}
-
-export interface SyncConfig {
-  smoothScroll: boolean;
-  debounceMs: number;
+export interface SyncTaskConfig {
+  name: string;
+  retryIntervalMs: number;
+  maxRetries: number;
   highlightMode: "words" | "chars";
 }
 
-export class DiffController {
-  private readonly logger: Logger;
-  private config: SyncConfig;
+export function createSyncConfig(): SyncTaskConfig {
+  return {
+    name: "同步节点监控状态",
+    retryIntervalMs: 3000,
+    maxRetries: 3,
+    highlightMode: "words",
+  };
+}
 
-  constructor(config: SyncConfig) {
-    this.logger = new Logger("myers");
-    this.config = config;
+export class DiffTaskRunner {
+  private readonly scheduler: Scheduler;
+  private readonly metrics: MetricsCollector;
+
+  constructor(config: SyncTaskConfig) {
+    this.scheduler = new Scheduler("myers", config.retryIntervalMs);
+    this.metrics = new MetricsCollector(config.name);
   }
 
-  public computeUserName(leftText: string, rightText: string): string {
-    // 测试中文逐字高亮：这是测试代码A
-    const userName = formatHeader("oldValue_123");
+  public runTask(leftText: string, rightText: string): string {
+    const summary = \`old_\${leftText.length}:\${rightText.length}\`;
     if (!leftText && !rightText) {
-      return userName;
+      return "empty";
     }
-    return \`\${userName}:\${leftText.length}\`;
+    return summary;
   }
 
-  public dispose(): void {
-    this.logger.info("Disposing controller");
+  public legacyCleanup(): void {
+    this.metrics.flush("legacy-buffer");
+    this.scheduler.stopAll();
   }
 }
 `;
 
-const DEMO_RIGHT = `// 顶部未变更区域：验证默认自动跳转到第一个差异处
-import { Logger } from "./logger";
-import { EventBus } from "./events";
-import { Metrics } from "./metrics";
+const DEMO_RIGHT = `import { Scheduler, TaskOptions } from "./scheduler";
+import { MetricsCollector } from "./metrics";
 
-const APP_NAME = "Nice Diff";
-const DEFAULT_TIMEOUT = 3000;
-const MAX_RETRIES = 3;
-
-export function formatHeader(name: string): string {
-  return \`[\${APP_NAME}] \${name}\`;
-}
-
-export interface SyncConfig {
-  smoothScroll: boolean;
-  anchorMapping: boolean;
-  debounceMs: number;
+export interface SyncTaskConfig {
+  name: string;
+  backoffIntervalMs: number;
+  maxRetries: number;
   highlightMode: "chars" | "lines";
 }
 
-export class DiffController {
-  private readonly logger: Logger;
-  private config: SyncConfig;
+export function createSyncConfig(): SyncTaskConfig {
+  return {
+    name: "同步集群健康状态",
+    backoffIntervalMs: 5000,
+    maxRetries: 5,
+    highlightMode: "chars",
+  };
+}
 
-  constructor(config: SyncConfig) {
-    this.logger = new Logger("patience");
-    this.config = config;
+// Multi-line inserted helper block
+// Smooth curved green Bezier ribbon, no hatched voids
+export function validateOptions(opts: TaskOptions): boolean {
+  if (opts.timeoutMs <= 0) {
+    return false;
+  }
+  return opts.concurrency >= 1 && opts.concurrency <= 16;
+}
+
+export class DiffTaskRunner {
+  private readonly scheduler: Scheduler;
+  private readonly metrics: MetricsCollector;
+
+  constructor(config: SyncTaskConfig) {
+    this.scheduler = new Scheduler("patience", config.backoffIntervalMs);
+    this.metrics = new MetricsCollector(config.name);
   }
 
-  public computeUserAge(leftText: string, rightText: string): string {
-    // 测试中文逐字高亮：这是调试代码B
-    const userAge = formatHeader("newValue_124");
+  public runTask(leftText: string, rightText: string): string {
+    const summary = \`new_\${leftText.length}:\${rightText.length}\`;
     if (!leftText && !rightText) {
-      return userAge;
+      return "empty";
     }
-    return \`\${userAge}:\${rightText.length}\`;
+    return summary;
   }
 }
 `;
@@ -155,8 +162,12 @@ export function createConfig(): ServerConfig {
   };
 }
 
+export function formatEndpoint(cfg: ServerConfig): string {
+  return \`\${cfg.host}:\${cfg.port}\`;
+}
+
 export function startServer(cfg: ServerConfig): string {
-  return \`Listening on \${cfg.host}:\${cfg.port}\`;
+  return \`Listening on \${formatEndpoint(cfg)}\`;
 }
 `;
 
@@ -178,8 +189,12 @@ export function createConfig(): ServerConfig {
   };
 }
 
+export function formatEndpoint(cfg: ServerConfig): string {
+  return \`\${cfg.host}:\${cfg.port}\`;
+}
+
 export function startServer(cfg: ServerConfig): string {
-  return \`[Local] Listening on \${cfg.host}:\${cfg.port} (max=\${cfg.maxConnections})\`;
+  return \`[Local] Listening on \${formatEndpoint(cfg)}\`;
 }
 `;
 
@@ -187,7 +202,6 @@ const MERGE_DEMO_REMOTE = `export interface ServerConfig {
   host: string;
   port: number;
   timeoutMs: number;
-  enableTls: boolean;
   logLevel: "info" | "debug";
 }
 
@@ -196,14 +210,16 @@ export function createConfig(): ServerConfig {
     host: "127.0.0.1",
     port: 8443,
     timeoutMs: 5000,
-    enableTls: true,
     logLevel: "info",
   };
 }
 
+export function formatEndpoint(cfg: ServerConfig): string {
+  return \`https://\${cfg.host}:\${cfg.port}\`;
+}
+
 export function startServer(cfg: ServerConfig): string {
-  const proto = cfg.enableTls ? "https" : "http";
-  return \`Listening on \${proto}://\${cfg.host}:\${cfg.port}\`;
+  return \`[Remote] Listening on \${formatEndpoint(cfg)}\`;
 }
 `;
 
@@ -557,8 +573,8 @@ export function App() {
 
   const handleLoadDemo = useCallback(() => {
     pendingAutoJumpRef.current = true;
-    setLeftFile(makePane("DiffController.ts (Original)", DEMO_LEFT, true));
-    setRightFile(makePane("DiffController.ts (Modified)", DEMO_RIGHT, true));
+    setLeftFile(makePane("task_runner.ts (HEAD)", DEMO_LEFT, true));
+    setRightFile(makePane("task_runner.ts (Working Tree)", DEMO_RIGHT, true));
     setScreen("diff");
   }, []);
 
@@ -585,6 +601,22 @@ export function App() {
       showToast(`Failed to open merge demo: ${String(err)}`);
     }
   }, [showToast]);
+
+  // Browser-only preview mode (?preview=diff-dark | diff-light | merge-dark) for docs screenshots
+  useEffect(() => {
+    if (isTauriRuntime()) return;
+    const mode = new URLSearchParams(window.location.search).get("preview");
+    if (mode === "diff-dark") {
+      setTheme("dark");
+      handleLoadDemo();
+    } else if (mode === "diff-light") {
+      setTheme("light");
+      handleLoadDemo();
+    } else if (mode === "merge-dark") {
+      setTheme("dark");
+      void handleLoadMergeDemo();
+    }
+  }, [handleLoadDemo, handleLoadMergeDemo]);
 
   const handleOpenBlankScratch = useCallback(() => {
     pendingAutoJumpRef.current = false;

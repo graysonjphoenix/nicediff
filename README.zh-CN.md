@@ -24,6 +24,38 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
 
 **Nice Diff** 将 IDEA 的核心 Diff 与 Merge 体验独立封装成了一个 **仅约 12 MB 的跨平台原生桌面客户端**，毫秒级启动，开箱即用对接 `git difftool` 与 `git mergetool`，支持 **macOS / Windows / Linux**。
 
+### 界面预览
+
+**2-Way 双栏对比（Darcula 暗色）**：语义化蓝/绿/灰差异着色、中英文行内逐字精准高亮、无斜线空白占位的平滑弧形贝塞尔连接带与右侧全局差异概览标尺：
+
+<p align="center">
+  <img src="docs/screenshots/diff-side-by-side.png" alt="Nice Diff — 2-Way 双栏对比（Darcula 暗色）" width="100%" />
+</p>
+
+**3-Way 三方合并（`git mergetool`）**：`Local | Result | Remote` 经典三栏布局、左右双贝塞尔连接带、红色冲突高亮、`>> / << / ×` 逐块决断与 **Resolve Non-Conflicting** 魔棒一键解决非冲突变更：
+
+<p align="center">
+  <img src="docs/screenshots/merge-three-way.png" alt="Nice Diff — 3-Way 三方合并" width="100%" />
+</p>
+
+<details>
+<summary><strong>点击查看 IntelliJ Light 亮色主题预览</strong></summary>
+<br/>
+<p align="center">
+  <img src="docs/screenshots/diff-light.png" alt="Nice Diff — IntelliJ Light 亮色主题" width="100%" />
+</p>
+</details>
+
+### 与传统对比工具相比的特色
+
+| 对比维度 | 传统对比工具 | Nice Diff |
+|---|---|---|
+| **块级对齐方式** | 往往在单侧插入大块斜线空白占位（`////`），浪费视野 | 保持左右代码紧凑完整，通过 **平滑弧形贝塞尔连接带** 直观串联 |
+| **改动语义区分** | 新增与修改常混用同一种底色，一眼难区分 | 清晰语义配色（**蓝**=修改 / **绿**=新增 / **灰**=删除，**红**=三方冲突） |
+| **行内高亮精度** | 整行泛色或较粗的整词高亮 | **两阶段逐字级高亮**，精确到每一个字符（完整支持中文与 Emoji） |
+| **阅读与颜值** | 无语法高亮或老旧界面风格 | 现代 **Darcula 暗色 + IntelliJ 亮色**，14+ 语言按需语法高亮 |
+| **体积与定位** | 完整 IDE（上 GB、冷启动慢）或付费商业软件 | **仅约 12 MB 原生应用**，毫秒启动，**MIT 开源免费** |
+
 ## 核心特性
 
 ### 2-Way 文件对比（只读展示）
@@ -78,8 +110,8 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
 环境要求：**Node.js `>= 20`**、**Rust**（[rustup](https://rustup.rs/)）及对应平台的 Tauri v2 系统依赖。
 
 ```bash
-git clone https://github.com/<your-username>/nice-diff-tool.git
-cd nice-diff-tool
+git clone https://github.com/graysonjphoenix/nicediff.git
+cd nicediff
 
 npm install
 npm run tauri build

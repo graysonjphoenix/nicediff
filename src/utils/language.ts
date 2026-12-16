@@ -9,7 +9,8 @@ export function detectLanguageMeta(
   filename: string | null | undefined
 ): DetectedLanguage {
   if (!filename) return { label: "Plain Text", key: "plain" };
-  const base = filename.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  const cleaned = filename.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const base = cleaned.split(/[\\/]/).pop()?.toLowerCase() ?? "";
   const ext = base.includes(".") ? base.split(".").pop() ?? "" : "";
 
   switch (ext) {

@@ -185,6 +185,29 @@ function computeJsFallbackDiff(
       if (kind === "insert") insertedLines += rLen;
       else if (kind === "delete") deletedLines += lLen;
       else modifiedHunks += 1;
+
+      const leftInline: DiffResult["hunks"][number]["leftInline"] = [];
+      const rightInline: DiffResult["hunks"][number]["rightInline"] = [];
+      if (
+        kind === "modify" &&
+        (options.highlightPolicy === "chars" || options.highlightPolicy === "words")
+      ) {
+        const pairCount = Math.min(lLen, rLen);
+        for (let k = 0; k < pairCount; k++) {
+          const a = leftLines[ls + k] ?? "";
+          const b = rightLines[rs + k] ?? "";
+          computeFallbackCharSpans(a, ls + k, b, rs + k, leftInline, rightInline);
+        }
+        for (let k = pairCount; k < lLen; k++) {
+          const len = (leftLines[ls + k] ?? "").length;
+          if (len > 0) leftInline.push({ line: ls + k, fromCol: 0, toCol: len });
+        }
+        for (let k = pairCount; k < rLen; k++) {
+          const len = (rightLines[rs + k] ?? "").length;
+          if (len > 0) rightInline.push({ line: rs + k, fromCol: 0, toCol: len });
+        }
+      }
+
       hunks.push({
         id: hunks.length,
         kind,
@@ -192,8 +215,8 @@ function computeJsFallbackDiff(
         leftEnd: i,
         rightStart: rs,
         rightEnd: j,
-        leftInline: [],
-        rightInline: [],
+        leftInline,
+        rightInline,
       });
     }
   }
@@ -210,6 +233,53 @@ function computeJsFallbackDiff(
       rightLineCount: m,
     },
   };
+}
+
+function computeFallbackCharSpans(
+  a: string,
+  lineA: number,
+  b: string,
+  lineB: number,
+  leftOut: DiffResult["hunks"][number]["leftInline"],
+  rightOut: DiffResult["hunks"][number]["rightInline"]
+) {
+  if (a === b || a.length > 300 || b.length > 300) return;
+  const n = a.length;
+  const m = b.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () =>
+    new Array<number>(m + 1).fill(0)
+  );
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const pushSpan = (
+    arr: DiffResult["hunks"][number]["leftInline"],
+    line: number,
+    col: number
+  ) => {
+    const last = arr[arr.length - 1];
+    if (last && last.line === line && last.toCol === col) {
+      last.toCol = col + 1;
+    } else {
+      arr.push({ line, fromCol: col, toCol: col + 1 });
+    }
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (i < n && (j >= m || dp[i + 1][j] >= dp[i][j + 1])) {
+      pushSpan(leftOut, lineA, i);
+      i++;
+    } else {
+      pushSpan(rightOut, lineB, j);
+      j++;
+    }
+  }
 }
 
 function computeJsFallbackMerge(

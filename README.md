@@ -24,6 +24,38 @@ IntelliJ IDEA has one of the best code diff and 3-way merge viewers ever built �
 
 **Nice Diff** brings IDEA's beloved diff & merge experience into a **~12 MB standalone native desktop app** with instant startup and seamless CLI / Git integration across **macOS, Windows, and Linux**.
 
+### Screenshots
+
+**2-Way Side-by-Side Diff (Darcula Dark)** — semantic Blue (modified) / Green (inserted) / Gray (deleted) coloring, IDEA-style per-character inline highlighting (English & CJK), smooth curved SVG Bezier connectors with zero empty hatched padding, and right-edge overview minimap:
+
+<p align="center">
+  <img src="docs/screenshots/diff-side-by-side.png" alt="Nice Diff — 2-Way Side-by-Side Diff (Darcula Dark)" width="100%" />
+</p>
+
+**3-Way Merge (`git mergetool`)** — `Local | Result | Remote` layout with dual curved Bezier gutters, red conflict highlighting, `>>` / `<<` / `×` chunk actions, and one-click **Resolve Non-Conflicting** Magic Wand:
+
+<p align="center">
+  <img src="docs/screenshots/merge-three-way.png" alt="Nice Diff — 3-Way Merge Tool" width="100%" />
+</p>
+
+<details>
+<summary><strong>Preview IntelliJ Light Theme</strong></summary>
+<br/>
+<p align="center">
+  <img src="docs/screenshots/diff-light.png" alt="Nice Diff — IntelliJ Light Theme" width="100%" />
+</p>
+</details>
+
+### How Nice Diff Stands Out
+
+| Aspect | Traditional Diff Tools | Nice Diff |
+|---|---|---|
+| **Visual Alignment** | Inserts large diagonal-hatched blank voids (`////`), wasting screen space | Keeps both files compact and links hunks with smooth **curved Bezier ribbons** |
+| **Change Semantics** | Often colors modifications and insertions in the same flat tint | Clear 3-color semantics (**Blue** modified / **Green** inserted / **Gray** deleted, **Red** merge conflicts) |
+| **Inline Precision** | Whole-line highlight or coarse word blocks | **Two-stage character-level highlighting** down to every single character (including CJK & Emoji) |
+| **Code Readability** | Plain uncolored text or dated UI | Modern **Darcula Dark & IntelliJ Light** themes with lazy-loaded syntax highlighting (14+ languages) |
+| **Startup & Footprint** | Full IDE (~1 GB, slow boot) or legacy commercial desktop suite | **~12 MB native Tauri binary**, instant startup, **MIT open source** |
+
 ## Features
 
 ### 2-Way File Diff (Read-Only Display)
@@ -78,8 +110,8 @@ Download the latest installer for your OS from the **Releases** page:
 Prerequisites: **Node.js `>= 20`**, **Rust** ([rustup](https://rustup.rs/)), and Tauri v2 OS dependencies.
 
 ```bash
-git clone https://github.com/<your-username>/nice-diff-tool.git
-cd nice-diff-tool
+git clone https://github.com/graysonjphoenix/nicediff.git
+cd nicediff
 
 npm install
 npm run tauri build
