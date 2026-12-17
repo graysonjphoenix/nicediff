@@ -6,7 +6,7 @@ mod git_ctx;
 use cli::{parse_launch_context, LaunchContext, LaunchMode};
 use diff::three_way::{compute_three_way_merge, MergeResult};
 use diff::two_way::{compute_two_way_diff, DiffOptions, DiffResult};
-use fs_ops::{read_file_payload, write_file_content, FilePayload};
+use fs_ops::{read_file_payload, reveal_in_file_manager, write_file_content, FilePayload};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, RunEvent, State};
@@ -53,6 +53,11 @@ fn exit_app(app: AppHandle, state: State<AppState>, code: i32, applied: bool) {
 }
 
 #[tauri::command]
+fn reveal_in_folder(path: String) -> Result<(), String> {
+    reveal_in_file_manager(&path)
+}
+
+#[tauri::command]
 fn get_executable_path() -> String {
     std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
@@ -86,6 +91,7 @@ pub fn run() {
             compute_diff,
             compute_merge,
             exit_app,
+            reveal_in_folder,
             get_executable_path
         ])
         .build(tauri::generate_context!())

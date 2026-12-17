@@ -5,6 +5,13 @@ All notable changes to **Nice Diff** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-17
+
+### Added
+- **Synchronized Horizontal Scrolling**: When `Sync Scroll` is enabled, both vertical (`scrollTop`) and horizontal (`scrollLeft`) scrolling synchronize smoothly across panes in 2-Way Diff and 3-Way Merge, making long code lines effortless to compare.
+- **Full-Path Hover Tooltip & Reveal in File Manager**: Hovering over a filename or path displays an instant floating tooltip with the complete path, paired with a one-click Reveal in Finder / Explorer / File Manager button (`open -R` / `explorer /select,` / `xdg-open`). Git temporary blobs automatically map back to the real working-tree source file.
+- **IDEA-Style Empty-Side Conflict Auto-Resolution & Dotted Guides**: In 3-Way Merge, when one side of a conflict is empty (modify-vs-delete), accepting either side resolves the entire conflict immediately without requiring an extra `×` click, leaving a subtle dotted alignment guide line just like IntelliJ IDEA.
+
 ## [0.1.2] - 2026-12-17
 
 ### Added

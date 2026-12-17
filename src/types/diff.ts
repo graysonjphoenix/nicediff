@@ -26,6 +26,8 @@ export interface LaunchContext {
   rightBranch: string | null;
   leftDisplayPath: string | null;
   rightDisplayPath: string | null;
+  leftRevealPath: string | null;
+  rightRevealPath: string | null;
   invokedFromCli: boolean;
 }
 
@@ -125,6 +127,7 @@ export interface MergeResult {
 export interface PaneFileState {
   path: string | null;
   displayPath?: string | null;
+  revealPath?: string | null;
   branchLabel?: string | null;
   title: string;
   content: string;

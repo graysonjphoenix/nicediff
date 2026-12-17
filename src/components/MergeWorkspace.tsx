@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
+  FolderSearch,
   GitBranch,
   Home,
   Link2,
@@ -20,7 +21,7 @@ import {
   WrapText,
   XCircle,
 } from "lucide-react";
-import { computeMerge } from "../services/tauri";
+import { computeMerge, revealInFolder } from "../services/tauri";
 import type {
   DiffHunk,
   HighlightPolicy,
@@ -36,6 +37,7 @@ import {
   type LiveMergeChunk,
 } from "./MergeConnectorGutter";
 import { OverviewRuler } from "./OverviewRuler";
+import { PathHoverLabel } from "./PathHoverLabel";
 
 export interface MergeWorkspaceProps {
   localFile: PaneFileState;
@@ -171,11 +173,11 @@ export function MergeWorkspace({
     until: number;
   }>({ pane: null, until: 0 });
   const programmaticScrollRef = useRef<
-    Record<"left" | "center" | "right", { top: number; until: number }>
+    Record<"left" | "center" | "right", { top: number; left: number; until: number }>
   >({
-    left: { top: -1, until: 0 },
-    center: { top: -1, until: 0 },
-    right: { top: -1, until: 0 },
+    left: { top: -1, left: -1, until: 0 },
+    center: { top: -1, left: -1, until: 0 },
+    right: { top: -1, left: -1, until: 0 },
   });
   const emptyExpandedSet = useMemo(() => new Set<string>(), []);
 
@@ -223,9 +225,9 @@ export function MergeWorkspace({
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           const until = performance.now() + 260;
-          programmaticScrollRef.current.left = { top: -1, until };
-          programmaticScrollRef.current.center = { top: -1, until };
-          programmaticScrollRef.current.right = { top: -1, until };
+          programmaticScrollRef.current.left = { top: -1, left: -1, until };
+          programmaticScrollRef.current.center = { top: -1, left: -1, until };
+          programmaticScrollRef.current.right = { top: -1, left: -1, until };
           localPaneRef.current?.scrollToLine(firstConflict.leftStart, "center");
           centerPaneRef.current?.scrollToLine(firstConflict.resultStart, "center");
           remotePaneRef.current?.scrollToLine(firstConflict.rightStart, "center");
@@ -446,9 +448,9 @@ export function MergeWorkspace({
     (chunk: LiveMergeChunk) => {
       setActiveChunkId(chunk.id);
       const until = performance.now() + 260;
-      programmaticScrollRef.current.left = { top: -1, until };
-      programmaticScrollRef.current.center = { top: -1, until };
-      programmaticScrollRef.current.right = { top: -1, until };
+      programmaticScrollRef.current.left = { top: -1, left: -1, until };
+      programmaticScrollRef.current.center = { top: -1, left: -1, until };
+      programmaticScrollRef.current.right = { top: -1, left: -1, until };
       userScrollOwnerRef.current = { pane: null, until: 0 };
       localPaneRef.current?.scrollToLine(chunk.leftStart, "center");
       centerPaneRef.current?.scrollToLine(chunk.resultStart, "center");
@@ -553,7 +555,8 @@ export function MergeWorkspace({
       const prog = programmaticScrollRef.current[source];
       if (
         prog.until > now &&
-        (prog.top < 0 || Math.abs(srcDom.scrollTop - prog.top) <= 4)
+        (prog.top < 0 || Math.abs(srcDom.scrollTop - prog.top) <= 4) &&
+        (prog.left < 0 || Math.abs(srcDom.scrollLeft - prog.left) <= 4)
       ) {
         return;
       }
@@ -609,25 +612,36 @@ export function MergeWorkspace({
         if (!dstView) continue;
         const dstDom = dstView.scrollDOM;
         const dstMax = Math.max(0, dstDom.scrollHeight - dstDom.clientHeight);
-        if (dstMax <= 0) continue;
+        const dstMaxLeft = Math.max(0, dstDom.scrollWidth - dstDom.clientWidth);
 
-        const dstLineFloat = mapLineToTarget(key);
-        const dstTotal = dstView.state.doc.lines;
-        const dstIdx = Math.max(0, Math.min(Math.floor(dstLineFloat), dstTotal - 1));
-        const dstFrac = dstLineFloat - Math.floor(dstLineFloat);
-        const dstBlock = dstView.lineBlockAt(dstView.state.doc.line(dstIdx + 1).from);
+        let nextTop = dstDom.scrollTop;
+        let needTop = false;
+        if (dstMax > 0) {
+          const dstLineFloat = mapLineToTarget(key);
+          const dstTotal = dstView.state.doc.lines;
+          const dstIdx = Math.max(0, Math.min(Math.floor(dstLineFloat), dstTotal - 1));
+          const dstFrac = dstLineFloat - Math.floor(dstLineFloat);
+          const dstBlock = dstView.lineBlockAt(dstView.state.doc.line(dstIdx + 1).from);
 
-        const desiredCenterY = dstBlock.top + dstFrac * dstBlock.height;
-        const nextTop = Math.max(
-          0,
-          Math.min(dstMax, desiredCenterY - dstDom.clientHeight * 0.5)
-        );
-        if (Math.abs(dstDom.scrollTop - nextTop) > 1.5) {
+          const desiredCenterY = dstBlock.top + dstFrac * dstBlock.height;
+          nextTop = Math.max(
+            0,
+            Math.min(dstMax, desiredCenterY - dstDom.clientHeight * 0.5)
+          );
+          needTop = Math.abs(dstDom.scrollTop - nextTop) > 1.5;
+        }
+
+        const nextLeft = Math.max(0, Math.min(dstMaxLeft, srcDom.scrollLeft));
+        const needLeft = Math.abs(dstDom.scrollLeft - nextLeft) > 1.5;
+
+        if (needTop || needLeft) {
           programmaticScrollRef.current[key] = {
-            top: nextTop,
+            top: needTop ? nextTop : dstDom.scrollTop,
+            left: needLeft ? nextLeft : dstDom.scrollLeft,
             until: performance.now() + 220,
           };
-          dstDom.scrollTop = nextTop;
+          if (needTop) dstDom.scrollTop = nextTop;
+          if (needLeft) dstDom.scrollLeft = nextLeft;
         }
       }
       scheduleRedraw();
@@ -731,7 +745,12 @@ export function MergeWorkspace({
           const newEnd = otherAlreadyApplied
             ? c.resultEnd + sourceLines.length
             : c.resultStart + sourceLines.length;
-          const markBoth = c.kind === "both_same";
+          // In IDEA, when one side of a conflict is empty (deletion, 0 lines),
+          // accepting either side resolves the entire conflict immediately
+          // because appending 0 lines from the empty side is a no-op.
+          const leftIsEmpty = c.leftStart === c.leftEnd;
+          const rightIsEmpty = c.rightStart === c.rightEnd;
+          const markBoth = c.kind === "both_same" || leftIsEmpty || rightIsEmpty;
           return {
             ...c,
             resultEnd: newEnd,
@@ -758,6 +777,7 @@ export function MergeWorkspace({
       if (updatedTarget) {
         programmaticScrollRef.current.center = {
           top: -1,
+          left: -1,
           until: performance.now() + 240,
         };
         centerPaneRef.current?.ensureRangeVisible(
@@ -1058,7 +1078,10 @@ export function MergeWorkspace({
                 {localFile.branchLabel}
               </span>
             )}
-            <span className="pane-filename">{localFile.title}</span>
+            <PathHoverLabel
+              filename={localFile.title}
+              fullPath={localFile.revealPath ?? outputPath ?? localFile.path}
+            />
           </div>
           <div className="pane-actions">
             <button
@@ -1076,17 +1099,25 @@ export function MergeWorkspace({
 
         <div className="pane-header">
           <div className="pane-title-group">
-            <span className="pane-filename">Result (Merged)</span>
-            {(localFile.displayPath ?? outputPath) && (
-              <span
-                className="pane-path"
-                title={localFile.displayPath ?? outputPath ?? ""}
-              >
-                {localFile.displayPath ?? outputPath}
-              </span>
-            )}
+            <PathHoverLabel
+              filename="Result (Merged)"
+              displayPath={localFile.displayPath ?? outputPath}
+              fullPath={localFile.revealPath ?? outputPath}
+            />
           </div>
           <div className="pane-actions">
+            {(localFile.revealPath ?? outputPath) && (
+              <button
+                type="button"
+                className="mini-btn"
+                title="Reveal file in Finder / File Manager"
+                onClick={() =>
+                  void revealInFolder((localFile.revealPath ?? outputPath)!)
+                }
+              >
+                <FolderSearch size={12} />
+              </button>
+            )}
             <button
               type="button"
               className="mini-btn"
@@ -1129,7 +1160,10 @@ export function MergeWorkspace({
                 {remoteFile.branchLabel}
               </span>
             )}
-            <span className="pane-filename">{remoteFile.title}</span>
+            <PathHoverLabel
+              filename={remoteFile.title}
+              fullPath={remoteFile.revealPath ?? outputPath ?? remoteFile.path}
+            />
           </div>
           <div className="pane-actions">
             <button

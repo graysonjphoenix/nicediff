@@ -322,6 +322,13 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
                 if ctx.right_display_path.is_none() {
                     ctx.right_display_path = Some(rel.clone());
                 }
+                let abs = repo_root.join(rel).to_string_lossy().to_string();
+                if ctx.left_reveal_path.is_none() {
+                    ctx.left_reveal_path = Some(abs.clone());
+                }
+                if ctx.right_reveal_path.is_none() {
+                    ctx.right_reveal_path = Some(abs);
+                }
             }
         }
         LaunchMode::TwoWay => {
@@ -404,11 +411,14 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
             }
 
             if let Some(ref rel) = rel_path {
+                let abs = repo_root.join(rel).to_string_lossy().to_string();
                 if left_is_temp || from_git_env {
                     ctx.left_display_path = Some(rel.clone());
+                    ctx.left_reveal_path = Some(abs.clone());
                 }
                 if right_is_temp || from_git_env {
                     ctx.right_display_path = Some(rel.clone());
+                    ctx.right_reveal_path = Some(abs);
                 }
             }
         }

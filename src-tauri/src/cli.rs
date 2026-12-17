@@ -73,6 +73,8 @@ pub struct LaunchContext {
     pub right_branch: Option<String>,
     pub left_display_path: Option<String>,
     pub right_display_path: Option<String>,
+    pub left_reveal_path: Option<String>,
+    pub right_reveal_path: Option<String>,
     pub invoked_from_cli: bool,
 }
 
@@ -136,6 +138,8 @@ where
             right_branch: None,
             left_display_path: None,
             right_display_path: None,
+            left_reveal_path: None,
+            right_reveal_path: None,
             invoked_from_cli: true,
         }),
         Some(CliCommand::Merge {
@@ -157,6 +161,8 @@ where
             right_branch: None,
             left_display_path: None,
             right_display_path: None,
+            left_reveal_path: None,
+            right_reveal_path: None,
             invoked_from_cli: true,
         }),
         None => match (parsed.left, parsed.right) {
@@ -172,6 +178,8 @@ where
                 right_branch: None,
                 left_display_path: None,
                 right_display_path: None,
+                left_reveal_path: None,
+                right_reveal_path: None,
                 invoked_from_cli: true,
             }),
             (Some(left), None) => Ok(LaunchContext {
@@ -186,6 +194,8 @@ where
                 right_branch: None,
                 left_display_path: None,
                 right_display_path: None,
+                left_reveal_path: None,
+                right_reveal_path: None,
                 invoked_from_cli: true,
             }),
             _ => Ok(LaunchContext {
@@ -200,6 +210,8 @@ where
                 right_branch: None,
                 left_display_path: None,
                 right_display_path: None,
+                left_reveal_path: None,
+                right_reveal_path: None,
                 invoked_from_cli: false,
             }),
         },

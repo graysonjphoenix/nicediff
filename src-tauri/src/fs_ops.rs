@@ -2,6 +2,7 @@ use encoding_rs::{GB18030, UTF_16BE, UTF_16LE, UTF_8};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,6 +214,57 @@ pub fn write_file_content(
         .unwrap_or(0);
 
     Ok(mtime_ms)
+}
+
+/// Opens the OS file manager and highlights/selects the target file (or its parent directory).
+pub fn reveal_in_file_manager(path_str: &str) -> Result<(), String> {
+    let path = Path::new(path_str);
+    let target = if path.exists() {
+        path.to_path_buf()
+    } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
+        parent.to_path_buf()
+    } else {
+        return Err(format!("Path does not exist: {}", path_str));
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("open");
+        if target.is_file() {
+            cmd.arg("-R");
+        }
+        cmd.arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal in Finder: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("explorer");
+        if target.is_file() {
+            cmd.arg(format!("/select,{}", target.to_string_lossy()));
+        } else {
+            cmd.arg(&target);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed to reveal in Explorer: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if target.is_dir() {
+            target
+        } else {
+            target.parent().unwrap_or(&target).to_path_buf()
+        };
+        Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open file manager: {}", e))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

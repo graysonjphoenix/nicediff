@@ -151,11 +151,11 @@ export function MergeConnectorGutter({
     const height = container.clientHeight || 800;
     const margin = 120;
     const visible: GutterGeom[] = [];
+    const resolvedGuides: Array<{ lY: number; rY: number }> = [];
 
     for (const chunk of chunks) {
       const resolvedOnThisSide =
         side === "left" ? chunk.leftResolved : chunk.rightResolved;
-      if (resolvedOnThisSide) continue;
 
       const l =
         side === "left"
@@ -169,6 +169,18 @@ export function MergeConnectorGutter({
       const minY = Math.min(l.top, r.top);
       const maxY = Math.max(l.bottom, r.bottom);
       if (maxY < -margin || minY > height + margin) continue;
+
+      if (resolvedOnThisSide) {
+        // Show IDEA-style subtle dotted guide line for resolved chunks (e.g. empty/deleted side)
+        const otherEmpty =
+          side === "left"
+            ? chunk.leftStart === chunk.leftEnd
+            : chunk.rightStart === chunk.rightEnd;
+        if (otherEmpty || chunk.kind === "conflict") {
+          resolvedGuides.push({ lY: l.bottom, rY: r.bottom });
+        }
+        continue;
+      }
 
       visible.push({
         chunk,
@@ -200,7 +212,25 @@ export function MergeConnectorGutter({
     const style = getComputedStyle(container);
     const activeStroke =
       style.getPropertyValue("--diff-active-outline").trim() || "#6fa8ff";
+    const mutedStroke =
+      style.getPropertyValue("--text-muted").trim() || "#6f737a";
     const cx = GUTTER_WIDTH * 0.5;
+
+    // Draw subtle IDEA-style dotted guide lines for resolved conflict/deleted sides
+    if (resolvedGuides.length > 0) {
+      ctx.save();
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = mutedStroke;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
+      for (const { lY, rY } of resolvedGuides) {
+        ctx.beginPath();
+        ctx.moveTo(0, lY);
+        ctx.bezierCurveTo(cx, lY, cx, rY, GUTTER_WIDTH, rY);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     for (const { chunk, lTop, lBot, rTop, rBot } of visible) {
       const isActive = chunk.id === activeChunkId;

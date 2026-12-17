@@ -325,7 +325,8 @@ export function App() {
       path: string,
       customTitle?: string | null,
       branchLabel?: string | null,
-      displayPath?: string | null
+      displayPath?: string | null,
+      revealPath?: string | null
     ) => {
       try {
         const payload = await readFile(path);
@@ -335,6 +336,7 @@ export function App() {
         const state: PaneFileState = {
           path: payload.path,
           displayPath: displayPath ?? null,
+          revealPath: revealPath ?? payload.path,
           branchLabel: branchLabel ?? null,
           title: customTitle || cleanName,
           content: payload.isBinary
@@ -404,6 +406,7 @@ export function App() {
             localFile: {
               path: localPayload.path,
               displayPath: ctx.leftDisplayPath,
+              revealPath: ctx.leftRevealPath ?? ctx.outputPath,
               branchLabel: ctx.leftBranch,
               title: ctx.titleLeft || cleanFileName,
               content: localPayload.content,
@@ -417,6 +420,7 @@ export function App() {
             remoteFile: {
               path: remotePayload.path,
               displayPath: ctx.rightDisplayPath,
+              revealPath: ctx.rightRevealPath ?? ctx.outputPath,
               branchLabel: ctx.rightBranch,
               title: ctx.titleRight || cleanFileName,
               content: remotePayload.content,
@@ -448,7 +452,8 @@ export function App() {
               ctx.leftPath,
               ctx.titleLeft,
               ctx.leftBranch,
-              ctx.leftDisplayPath
+              ctx.leftDisplayPath,
+              ctx.leftRevealPath
             );
           }
           if (ctx.rightPath) {
@@ -457,7 +462,8 @@ export function App() {
               ctx.rightPath,
               ctx.titleRight,
               ctx.rightBranch,
-              ctx.rightDisplayPath
+              ctx.rightDisplayPath,
+              ctx.rightRevealPath
             );
           }
           setScreen("diff");
@@ -632,7 +638,8 @@ export function App() {
         leftFile.path,
         leftFile.title,
         leftFile.branchLabel,
-        leftFile.displayPath
+        leftFile.displayPath,
+        leftFile.revealPath
       );
     }
     if (rightFile.path) {
@@ -641,7 +648,8 @@ export function App() {
         rightFile.path,
         rightFile.title,
         rightFile.branchLabel,
-        rightFile.displayPath
+        rightFile.displayPath,
+        rightFile.revealPath
       );
     }
     showToast("Reloaded from disk");
@@ -650,10 +658,12 @@ export function App() {
     leftFile.title,
     leftFile.branchLabel,
     leftFile.displayPath,
+    leftFile.revealPath,
     rightFile.path,
     rightFile.title,
     rightFile.branchLabel,
     rightFile.displayPath,
+    rightFile.revealPath,
     loadPathIntoPane,
     showToast,
   ]);

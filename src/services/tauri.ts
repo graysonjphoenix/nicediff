@@ -29,6 +29,8 @@ export async function getLaunchContext(): Promise<LaunchContext> {
       rightBranch: null,
       leftDisplayPath: null,
       rightDisplayPath: null,
+      leftRevealPath: null,
+      rightRevealPath: null,
       invokedFromCli: false,
     };
   }
@@ -90,6 +92,11 @@ export async function computeMerge(
 export async function exitApp(code: number, applied: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("exit_app", { code, applied });
+}
+
+export async function revealInFolder(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("reveal_in_folder", { path });
 }
 
 export async function getExecutablePath(): Promise<string> {

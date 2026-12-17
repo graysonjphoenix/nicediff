@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Extension } from "@codemirror/state";
-import { FolderOpen, GitBranch, Lock, Search } from "lucide-react";
+import { FolderOpen, FolderSearch, GitBranch, Lock, Search } from "lucide-react";
+import { revealInFolder } from "../services/tauri";
 import type {
   DiffHunk,
   DiffResult,
@@ -13,6 +14,7 @@ import { detectLanguageMeta, loadLanguageExtension } from "../utils/language";
 import { CodeEditorPane, type EditorPaneHandle } from "./CodeEditorPane";
 import { DiffConnectorGutter } from "./DiffConnectorGutter";
 import { OverviewRuler } from "./OverviewRuler";
+import { PathHoverLabel } from "./PathHoverLabel";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 export interface DiffWorkspaceProps {
@@ -98,10 +100,10 @@ export function DiffWorkspace({
     until: 0,
   });
   const programmaticScrollRef = useRef<
-    Record<"left" | "right", { top: number; until: number }>
+    Record<"left" | "right", { top: number; left: number; until: number }>
   >({
-    left: { top: -1, until: 0 },
-    right: { top: -1, until: 0 },
+    left: { top: -1, left: -1, until: 0 },
+    right: { top: -1, left: -1, until: 0 },
   });
 
   useEffect(() => {
@@ -152,7 +154,11 @@ export function DiffWorkspace({
       const dstDom = dstView.scrollDOM;
 
       const prog = programmaticScrollRef.current[source];
-      if (prog.until > now && Math.abs(srcDom.scrollTop - prog.top) <= 3) {
+      if (
+        prog.until > now &&
+        (prog.top < 0 || Math.abs(srcDom.scrollTop - prog.top) <= 4) &&
+        (prog.left < 0 || Math.abs(srcDom.scrollLeft - prog.left) <= 4)
+      ) {
         return;
       }
 
@@ -178,12 +184,20 @@ export function DiffWorkspace({
         Math.min(maxScroll, desiredCenterY - dstDom.clientHeight * 0.5)
       );
 
-      if (Math.abs(dstDom.scrollTop - nextTop) > 1) {
+      const maxScrollLeft = Math.max(0, dstDom.scrollWidth - dstDom.clientWidth);
+      const nextLeft = Math.max(0, Math.min(maxScrollLeft, srcDom.scrollLeft));
+
+      const needTop = maxScroll > 0 && Math.abs(dstDom.scrollTop - nextTop) > 1.5;
+      const needLeft = Math.abs(dstDom.scrollLeft - nextLeft) > 1.5;
+
+      if (needTop || needLeft) {
         programmaticScrollRef.current[dstKey] = {
-          top: nextTop,
+          top: needTop ? nextTop : dstDom.scrollTop,
+          left: needLeft ? nextLeft : dstDom.scrollLeft,
           until: performance.now() + 200,
         };
-        dstDom.scrollTop = nextTop;
+        if (needTop) dstDom.scrollTop = nextTop;
+        if (needLeft) dstDom.scrollLeft = nextLeft;
       }
       scheduleRedraw();
     },
@@ -195,8 +209,8 @@ export function DiffWorkspace({
       onSelectHunk(hunk);
       if (viewMode === "side-by-side") {
         const until = performance.now() + 220;
-        programmaticScrollRef.current.left = { top: -1, until };
-        programmaticScrollRef.current.right = { top: -1, until };
+        programmaticScrollRef.current.left = { top: -1, left: -1, until };
+        programmaticScrollRef.current.right = { top: -1, left: -1, until };
         userScrollOwnerRef.current = { pane: null, until: 0 };
         leftPaneRef.current?.scrollToLine(hunk.leftStart, "center");
         rightPaneRef.current?.scrollToLine(hunk.rightStart, "center");
@@ -275,17 +289,25 @@ export function DiffWorkspace({
                 {leftFile.branchLabel}
               </span>
             )}
-            <span className="pane-filename">{leftFile.title}</span>
-            {(leftFile.displayPath ?? leftFile.path) && (
-              <span
-                className="pane-path"
-                title={leftFile.displayPath ?? leftFile.path ?? ""}
-              >
-                {leftFile.displayPath ?? leftFile.path}
-              </span>
-            )}
+            <PathHoverLabel
+              filename={leftFile.title}
+              displayPath={leftFile.displayPath ?? leftFile.path}
+              fullPath={leftFile.revealPath ?? leftFile.path}
+            />
           </div>
           <div className="pane-actions">
+            {(leftFile.revealPath ?? leftFile.path) && (
+              <button
+                type="button"
+                className="mini-btn"
+                title="Reveal file in Finder / File Manager"
+                onClick={() =>
+                  void revealInFolder((leftFile.revealPath ?? leftFile.path)!)
+                }
+              >
+                <FolderSearch size={12} />
+              </button>
+            )}
             <button
               type="button"
               className="mini-btn"
@@ -323,17 +345,25 @@ export function DiffWorkspace({
                 {rightFile.branchLabel}
               </span>
             )}
-            <span className="pane-filename">{rightFile.title}</span>
-            {(rightFile.displayPath ?? rightFile.path) && (
-              <span
-                className="pane-path"
-                title={rightFile.displayPath ?? rightFile.path ?? ""}
-              >
-                {rightFile.displayPath ?? rightFile.path}
-              </span>
-            )}
+            <PathHoverLabel
+              filename={rightFile.title}
+              displayPath={rightFile.displayPath ?? rightFile.path}
+              fullPath={rightFile.revealPath ?? rightFile.path}
+            />
           </div>
           <div className="pane-actions">
+            {(rightFile.revealPath ?? rightFile.path) && (
+              <button
+                type="button"
+                className="mini-btn"
+                title="Reveal file in Finder / File Manager"
+                onClick={() =>
+                  void revealInFolder((rightFile.revealPath ?? rightFile.path)!)
+                }
+              >
+                <FolderSearch size={12} />
+              </button>
+            )}
             <button
               type="button"
               className="mini-btn"
