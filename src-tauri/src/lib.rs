@@ -1,6 +1,7 @@
 mod cli;
 mod diff;
 mod fs_ops;
+mod git_ctx;
 
 use cli::{parse_launch_context, LaunchContext, LaunchMode};
 use diff::three_way::{compute_three_way_merge, MergeResult};
@@ -60,13 +61,14 @@ fn get_executable_path() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let launch_context = match parse_launch_context() {
+    let mut launch_context = match parse_launch_context() {
         Ok(ctx) => ctx,
         Err(err) => {
             eprintln!("{}", err);
             std::process::exit(2);
         }
     };
+    git_ctx::enrich_launch_context(&mut launch_context);
 
     let is_cli_merge =
         matches!(launch_context.mode, LaunchMode::ThreeWay) && launch_context.invoked_from_cli;

@@ -295,13 +295,20 @@ export function App() {
     async (
       side: "left" | "right",
       path: string,
-      customTitle?: string | null
+      customTitle?: string | null,
+      branchLabel?: string | null,
+      displayPath?: string | null
     ) => {
       try {
         const payload = await readFile(path);
+        const cleanName = displayPath
+          ? displayPath.split(/[\\/]/).pop() || payload.name
+          : payload.name;
         const state: PaneFileState = {
           path: payload.path,
-          title: customTitle || payload.name,
+          displayPath: displayPath ?? null,
+          branchLabel: branchLabel ?? null,
+          title: customTitle || cleanName,
           content: payload.isBinary
             ? `[Binary file: ${payload.sizeBytes} bytes — cannot display as text]`
             : payload.content,
@@ -356,10 +363,17 @@ export function App() {
           );
           if (!active) return;
 
+          const cleanFileName =
+            ctx.leftDisplayPath?.split(/[\\/]/).pop() ||
+            ctx.outputPath?.split(/[\\/]/).pop() ||
+            localPayload.name;
+
           setMergeSession({
             localFile: {
               path: localPayload.path,
-              title: ctx.titleLeft || `Local (${localPayload.name})`,
+              displayPath: ctx.leftDisplayPath,
+              branchLabel: ctx.leftBranch,
+              title: ctx.titleLeft || cleanFileName,
               content: localPayload.content,
               savedContent: localPayload.content,
               encoding: localPayload.encoding,
@@ -370,7 +384,9 @@ export function App() {
             },
             remoteFile: {
               path: remotePayload.path,
-              title: ctx.titleRight || `Remote (${remotePayload.name})`,
+              displayPath: ctx.rightDisplayPath,
+              branchLabel: ctx.rightBranch,
+              title: ctx.titleRight || cleanFileName,
               content: remotePayload.content,
               savedContent: remotePayload.content,
               encoding: remotePayload.encoding,
@@ -395,10 +411,22 @@ export function App() {
         if (ctx.mode === "two_way") {
           pendingAutoJumpRef.current = true;
           if (ctx.leftPath) {
-            await loadPathIntoPane("left", ctx.leftPath, ctx.titleLeft);
+            await loadPathIntoPane(
+              "left",
+              ctx.leftPath,
+              ctx.titleLeft,
+              ctx.leftBranch,
+              ctx.leftDisplayPath
+            );
           }
           if (ctx.rightPath) {
-            await loadPathIntoPane("right", ctx.rightPath, ctx.titleRight);
+            await loadPathIntoPane(
+              "right",
+              ctx.rightPath,
+              ctx.titleRight,
+              ctx.rightBranch,
+              ctx.rightDisplayPath
+            );
           }
           setScreen("diff");
         }
@@ -566,10 +594,37 @@ export function App() {
 
   const handleReloadFiles = useCallback(async () => {
     pendingAutoJumpRef.current = true;
-    if (leftFile.path) await loadPathIntoPane("left", leftFile.path, leftFile.title);
-    if (rightFile.path) await loadPathIntoPane("right", rightFile.path, rightFile.title);
+    if (leftFile.path) {
+      await loadPathIntoPane(
+        "left",
+        leftFile.path,
+        leftFile.title,
+        leftFile.branchLabel,
+        leftFile.displayPath
+      );
+    }
+    if (rightFile.path) {
+      await loadPathIntoPane(
+        "right",
+        rightFile.path,
+        rightFile.title,
+        rightFile.branchLabel,
+        rightFile.displayPath
+      );
+    }
     showToast("Reloaded from disk");
-  }, [leftFile.path, leftFile.title, rightFile.path, rightFile.title, loadPathIntoPane, showToast]);
+  }, [
+    leftFile.path,
+    leftFile.title,
+    leftFile.branchLabel,
+    leftFile.displayPath,
+    rightFile.path,
+    rightFile.title,
+    rightFile.branchLabel,
+    rightFile.displayPath,
+    loadPathIntoPane,
+    showToast,
+  ]);
 
   const handleLoadDemo = useCallback(() => {
     pendingAutoJumpRef.current = true;

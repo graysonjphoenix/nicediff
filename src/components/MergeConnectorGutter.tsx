@@ -35,6 +35,46 @@ export interface MergeConnectorGutterProps {
 
 const GUTTER_WIDTH = 54;
 
+/** IDEA-style diagonal down-right double chevron (↘) indicating "Append Local below Remote" */
+function DiagonalAppendRightIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 7.5H7.5V2.5" />
+      <path d="M6.2 11.2H11.2V6.2" />
+    </svg>
+  );
+}
+
+/** IDEA-style diagonal down-left double chevron (↙) indicating "Append Remote below Local" */
+function DiagonalAppendLeftIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M11.5 7.5H6.5V2.5" />
+      <path d="M7.8 11.2H2.8V6.2" />
+    </svg>
+  );
+}
+
 function colorsForChunk(
   chunk: LiveMergeChunk,
   side: "left" | "right"
@@ -193,10 +233,10 @@ export function MergeConnectorGutter({
               <>
                 <button
                   type="button"
-                  className="merge-action-btn"
+                  className={`merge-action-btn${isAppend ? " append-mode" : ""}`}
                   title={
                     isAppend
-                      ? "Append Local after Remote (keep both)"
+                      ? "Append Local below Remote (keep both)"
                       : "Accept Local (>>)"
                   }
                   onClick={(e) => {
@@ -204,7 +244,7 @@ export function MergeConnectorGutter({
                     onAccept(chunk);
                   }}
                 >
-                  <ChevronsRight size={12} />
+                  {isAppend ? <DiagonalAppendRightIcon /> : <ChevronsRight size={12} />}
                 </button>
                 <button
                   type="button"
@@ -233,10 +273,10 @@ export function MergeConnectorGutter({
                 </button>
                 <button
                   type="button"
-                  className="merge-action-btn"
+                  className={`merge-action-btn${isAppend ? " append-mode" : ""}`}
                   title={
                     isAppend
-                      ? "Append Remote after Local (keep both)"
+                      ? "Append Remote below Local (keep both)"
                       : "Accept Remote (<<)"
                   }
                   onClick={(e) => {
@@ -244,7 +284,7 @@ export function MergeConnectorGutter({
                     onAccept(chunk);
                   }}
                 >
-                  <ChevronsLeft size={12} />
+                  {isAppend ? <DiagonalAppendLeftIcon /> : <ChevronsLeft size={12} />}
                 </button>
               </>
             )}

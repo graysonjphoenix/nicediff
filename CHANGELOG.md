@@ -5,6 +5,17 @@ All notable changes to **Nice Diff** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-17
+
+### Added
+- **Git Branch Badges & Clean Paths**: Automatically detects Git branch/ref names (e.g., `feature`, `master (Working Tree)`, incoming merge branch) and repo-relative paths when launched via `git difftool` or `git mergetool`, replacing temporary `/tmp/.../git-blob-*` paths in pane headers.
+- **IDEA-Style Diagonal Append Arrows**: In 3-Way Merge conflicts, once one side is accepted, the opposite side's apply icon changes to a 45° diagonal-down double-chevron (`↘` / `↙`) indicating "Append below (keep both)".
+- Official Retina screenshots and feature comparison tables in English and Chinese READMEs.
+
+### Fixed
+- **3-Way Merge Scroll Sync**: Fixed scroll-fighting and jumping when scrolling inside the center Result pane by separating layout-redraw callbacks from DOM scroll sync, tracking the active user-scrolled pane, and upgrading 3-way sync to line-anchor mapping.
+- **Syntax Highlighting with Custom Titles**: Fixed language detection when pane titles include parenthesized suffixes (e.g. `task_runner.ts (HEAD)`).
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

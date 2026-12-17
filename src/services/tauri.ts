@@ -25,6 +25,10 @@ export async function getLaunchContext(): Promise<LaunchContext> {
       outputPath: null,
       titleLeft: null,
       titleRight: null,
+      leftBranch: null,
+      rightBranch: null,
+      leftDisplayPath: null,
+      rightDisplayPath: null,
       invokedFromCli: false,
     };
   }

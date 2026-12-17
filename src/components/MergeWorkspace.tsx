@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
+  GitBranch,
   Home,
   Link2,
   Lock,
@@ -132,10 +133,17 @@ export function MergeWorkspace({
 
   const rafRef = useRef<number | null>(null);
   const internalChunkEditRef = useRef(false);
-  const syncLockRef = useRef<{
-    source: "left" | "center" | "right" | null;
-    timer: number;
-  }>({ source: null, timer: 0 });
+  const userScrollOwnerRef = useRef<{
+    pane: "left" | "center" | "right" | null;
+    until: number;
+  }>({ pane: null, until: 0 });
+  const programmaticScrollRef = useRef<
+    Record<"left" | "center" | "right", { top: number; until: number }>
+  >({
+    left: { top: -1, until: 0 },
+    center: { top: -1, until: 0 },
+    right: { top: -1, until: 0 },
+  });
   const emptyExpandedSet = useMemo(() => new Set<string>(), []);
 
   // Re-initialize when a new merge session loads
@@ -149,6 +157,10 @@ export function MergeWorkspace({
     if (firstConflict) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
+          const until = performance.now() + 260;
+          programmaticScrollRef.current.left = { top: -1, until };
+          programmaticScrollRef.current.center = { top: -1, until };
+          programmaticScrollRef.current.right = { top: -1, until };
           localPaneRef.current?.scrollToLine(firstConflict.leftStart, "center");
           centerPaneRef.current?.scrollToLine(firstConflict.resultStart, "center");
           remotePaneRef.current?.scrollToLine(firstConflict.rightStart, "center");
@@ -173,7 +185,6 @@ export function MergeWorkspace({
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      if (syncLockRef.current.timer) window.clearTimeout(syncLockRef.current.timer);
     };
   }, []);
 
@@ -261,16 +272,15 @@ export function MergeWorkspace({
   const jumpToChunk = useCallback(
     (chunk: LiveMergeChunk) => {
       setActiveChunkId(chunk.id);
-      syncLockRef.current.source = "center";
-      window.clearTimeout(syncLockRef.current.timer);
+      const until = performance.now() + 260;
+      programmaticScrollRef.current.left = { top: -1, until };
+      programmaticScrollRef.current.center = { top: -1, until };
+      programmaticScrollRef.current.right = { top: -1, until };
+      userScrollOwnerRef.current = { pane: null, until: 0 };
       localPaneRef.current?.scrollToLine(chunk.leftStart, "center");
       centerPaneRef.current?.scrollToLine(chunk.resultStart, "center");
       remotePaneRef.current?.scrollToLine(chunk.rightStart, "center");
-      syncLockRef.current.timer = window.setTimeout(() => {
-        syncLockRef.current.source = null;
-        scheduleRedraw();
-      }, 95);
-      scheduleRedraw();
+      requestAnimationFrame(() => scheduleRedraw());
     },
     [scheduleRedraw]
   );
@@ -311,12 +321,19 @@ export function MergeWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigateUnresolved]);
 
-  // 3-Way synchronized scrolling using proportional ratio / line alignment
+  const markUserScrollOwner = useCallback((pane: "left" | "center" | "right") => {
+    userScrollOwnerRef.current = { pane, until: performance.now() + 650 };
+  }, []);
+
+  // Anchor-based 3-way synchronized scrolling with strict user-owner & programmatic-scroll guards
   const syncFromPane = useCallback(
     (source: "left" | "center" | "right") => {
       scheduleRedraw();
       if (!syncScroll) return;
-      if (syncLockRef.current.source && syncLockRef.current.source !== source) {
+
+      const now = performance.now();
+      const owner = userScrollOwnerRef.current;
+      if (owner.pane && owner.until > now && owner.pane !== source) {
         return;
       }
 
@@ -328,15 +345,60 @@ export function MergeWorkspace({
       const srcView = mapPane[source]?.getView();
       if (!srcView) return;
 
-      syncLockRef.current.source = source;
-      window.clearTimeout(syncLockRef.current.timer);
-      syncLockRef.current.timer = window.setTimeout(() => {
-        syncLockRef.current.source = null;
-      }, 65);
-
       const srcDom = srcView.scrollDOM;
-      const srcMax = Math.max(1, srcDom.scrollHeight - srcDom.clientHeight);
-      const ratio = Math.max(0, Math.min(1, srcDom.scrollTop / srcMax));
+      const prog = programmaticScrollRef.current[source];
+      if (
+        prog.until > now &&
+        (prog.top < 0 || Math.abs(srcDom.scrollTop - prog.top) <= 4)
+      ) {
+        return;
+      }
+
+      // Compute fractional line at the vertical center of source viewport
+      const srcCenterY = srcDom.scrollTop + srcDom.clientHeight * 0.5;
+      const srcBlock = srcView.lineBlockAtHeight(Math.max(0, srcCenterY));
+      const srcLineObj = srcView.state.doc.lineAt(srcBlock.from);
+      const frac =
+        srcBlock.height > 0
+          ? Math.max(0, Math.min(1, (srcCenterY - srcBlock.top) / srcBlock.height))
+          : 0;
+      const srcLineFloat = srcLineObj.number - 1 + frac;
+
+      const paneLines = {
+        left: localPaneRef.current?.getView()?.state.doc.lines ?? 1,
+        center: centerPaneRef.current?.getView()?.state.doc.lines ?? 1,
+        right: remotePaneRef.current?.getView()?.state.doc.lines ?? 1,
+      };
+
+      const getChunkRange = (
+        c: LiveMergeChunk,
+        p: "left" | "center" | "right"
+      ): [number, number] => {
+        if (p === "left") return [c.leftStart, c.leftEnd];
+        if (p === "center") return [c.resultStart, c.resultEnd];
+        return [c.rightStart, c.rightEnd];
+      };
+
+      const mapLineToTarget = (target: "left" | "center" | "right"): number => {
+        const anchors: Array<[number, number]> = [[0, 0]];
+        for (const c of chunks) {
+          const [s0, s1] = getChunkRange(c, source);
+          const [t0, t1] = getChunkRange(c, target);
+          anchors.push([s0, t0], [s1, t1]);
+        }
+        anchors.push([Math.max(1, paneLines[source]), Math.max(1, paneLines[target])]);
+
+        for (let i = 0; i < anchors.length - 1; i++) {
+          const [a0, b0] = anchors[i];
+          const [a1, b1] = anchors[i + 1];
+          if (srcLineFloat >= a0 && srcLineFloat <= a1) {
+            if (a1 === a0) return b0;
+            const t = (srcLineFloat - a0) / (a1 - a0);
+            return b0 + t * (b1 - b0);
+          }
+        }
+        return srcLineFloat;
+      };
 
       for (const key of ["left", "center", "right"] as const) {
         if (key === source) continue;
@@ -344,14 +406,30 @@ export function MergeWorkspace({
         if (!dstView) continue;
         const dstDom = dstView.scrollDOM;
         const dstMax = Math.max(0, dstDom.scrollHeight - dstDom.clientHeight);
-        const nextTop = ratio * dstMax;
-        if (Math.abs(dstDom.scrollTop - nextTop) > 0.5) {
+        if (dstMax <= 0) continue;
+
+        const dstLineFloat = mapLineToTarget(key);
+        const dstTotal = dstView.state.doc.lines;
+        const dstIdx = Math.max(0, Math.min(Math.floor(dstLineFloat), dstTotal - 1));
+        const dstFrac = dstLineFloat - Math.floor(dstLineFloat);
+        const dstBlock = dstView.lineBlockAt(dstView.state.doc.line(dstIdx + 1).from);
+
+        const desiredCenterY = dstBlock.top + dstFrac * dstBlock.height;
+        const nextTop = Math.max(
+          0,
+          Math.min(dstMax, desiredCenterY - dstDom.clientHeight * 0.5)
+        );
+        if (Math.abs(dstDom.scrollTop - nextTop) > 1.5) {
+          programmaticScrollRef.current[key] = {
+            top: nextTop,
+            until: performance.now() + 220,
+          };
           dstDom.scrollTop = nextTop;
         }
       }
       scheduleRedraw();
     },
-    [syncScroll, scheduleRedraw]
+    [syncScroll, chunks, scheduleRedraw]
   );
 
   // Track manual line additions/deletions inside Center Result pane
@@ -705,6 +783,12 @@ export function MergeWorkspace({
             <span className="readonly-badge" title="Read-only Local (Yours)">
               <Lock size={10} />
             </span>
+            {localFile.branchLabel && (
+              <span className="branch-pill">
+                <GitBranch size={10} />
+                {localFile.branchLabel}
+              </span>
+            )}
             <span className="pane-filename">{localFile.title}</span>
           </div>
           <div className="pane-actions">
@@ -724,9 +808,12 @@ export function MergeWorkspace({
         <div className="pane-header">
           <div className="pane-title-group">
             <span className="pane-filename">Result (Merged)</span>
-            {outputPath && (
-              <span className="pane-path" title={outputPath}>
-                {outputPath}
+            {(localFile.displayPath ?? outputPath) && (
+              <span
+                className="pane-path"
+                title={localFile.displayPath ?? outputPath ?? ""}
+              >
+                {localFile.displayPath ?? outputPath}
               </span>
             )}
           </div>
@@ -765,6 +852,12 @@ export function MergeWorkspace({
             <span className="readonly-badge" title="Read-only Remote (Theirs)">
               <Lock size={10} />
             </span>
+            {remoteFile.branchLabel && (
+              <span className="branch-pill right">
+                <GitBranch size={10} />
+                {remoteFile.branchLabel}
+              </span>
+            )}
             <span className="pane-filename">{remoteFile.title}</span>
           </div>
           <div className="pane-actions">
@@ -801,6 +894,8 @@ export function MergeWorkspace({
           onExpandBlock={() => {}}
           onChange={() => {}}
           onScroll={() => syncFromPane("left")}
+          onLayoutChange={scheduleRedraw}
+          onUserInteract={() => markUserScrollOwner("left")}
           onSaveShortcut={() => {}}
         />
 
@@ -834,6 +929,8 @@ export function MergeWorkspace({
           onChange={setResultContent}
           onUserLineDelta={handleCenterLineDelta}
           onScroll={() => syncFromPane("center")}
+          onLayoutChange={scheduleRedraw}
+          onUserInteract={() => markUserScrollOwner("center")}
           onSaveShortcut={handleApplyClick}
         />
 
@@ -866,6 +963,8 @@ export function MergeWorkspace({
           onExpandBlock={() => {}}
           onChange={() => {}}
           onScroll={() => syncFromPane("right")}
+          onLayoutChange={scheduleRedraw}
+          onUserInteract={() => markUserScrollOwner("right")}
           onSaveShortcut={() => {}}
         />
 

@@ -327,6 +327,27 @@ body,
   flex-shrink: 0;
 }
 
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(84, 138, 247, 0.16);
+  color: var(--text-accent);
+  border: 1px solid rgba(84, 138, 247, 0.34);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.branch-pill.right {
+  background: rgba(78, 168, 101, 0.15);
+  color: var(--diff-insert-border);
+  border-color: rgba(78, 168, 101, 0.34);
+}
+
 .dirty-dot {
   width: 7px;
   height: 7px;
@@ -522,6 +543,16 @@ body,
   background: rgba(224, 85, 97, 0.25);
   border-color: var(--diff-conflict-border);
   color: var(--diff-conflict-border);
+}
+
+.merge-action-btn.append-mode {
+  background: rgba(84, 138, 247, 0.18);
+  border-color: var(--border-focus);
+  color: var(--text-accent);
+}
+
+.merge-action-btn.append-mode:hover {
+  background: rgba(84, 138, 247, 0.34);
 }
 
 .conflict-pill {

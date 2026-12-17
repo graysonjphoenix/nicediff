@@ -331,6 +331,8 @@ export interface CodeEditorPaneProps {
   onChange: (nextContent: string) => void;
   onUserLineDelta?: (delta: { fromLine: number; toLine: number; lineDelta: number }) => void;
   onScroll: () => void;
+  onLayoutChange?: () => void;
+  onUserInteract?: () => void;
   onSaveShortcut: () => void;
 }
 
@@ -353,6 +355,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
       onChange,
       onUserLineDelta,
       onScroll,
+      onLayoutChange,
+      onUserInteract,
       onSaveShortcut,
     } = props;
 
@@ -367,12 +371,16 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     const onChangeRef = useRef(onChange);
     const onUserLineDeltaRef = useRef(onUserLineDelta);
     const onScrollRef = useRef(onScroll);
+    const onLayoutChangeRef = useRef(onLayoutChange);
+    const onUserInteractRef = useRef(onUserInteract);
     const onSaveRef = useRef(onSaveShortcut);
     const suppressExternalSyncRef = useRef(false);
 
     onChangeRef.current = onChange;
     onUserLineDeltaRef.current = onUserLineDelta;
     onScrollRef.current = onScroll;
+    onLayoutChangeRef.current = onLayoutChange;
+    onUserInteractRef.current = onUserInteract;
     onSaveRef.current = onSaveShortcut;
 
     useEffect(() => {
@@ -436,7 +444,7 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
               onChangeRef.current(update.state.doc.toString());
             }
             if (update.geometryChanged || update.viewportChanged) {
-              onScrollRef.current();
+              (onLayoutChangeRef.current ?? onScrollRef.current)();
             }
           }),
         ],
@@ -450,14 +458,23 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
       viewRef.current = view;
 
       const handleScroll = () => onScrollRef.current();
+      const handleUserInteract = () => onUserInteractRef.current?.();
       view.scrollDOM.addEventListener("scroll", handleScroll, { passive: true });
+      view.scrollDOM.addEventListener("wheel", handleUserInteract, { passive: true });
+      view.scrollDOM.addEventListener("pointerdown", handleUserInteract, { passive: true });
+      view.scrollDOM.addEventListener("touchstart", handleUserInteract, { passive: true });
 
-      const resizeObs = new ResizeObserver(() => onScrollRef.current());
+      const resizeObs = new ResizeObserver(() => {
+        (onLayoutChangeRef.current ?? onScrollRef.current)();
+      });
       resizeObs.observe(view.scrollDOM);
 
       return () => {
         resizeObs.disconnect();
         view.scrollDOM.removeEventListener("scroll", handleScroll);
+        view.scrollDOM.removeEventListener("wheel", handleUserInteract);
+        view.scrollDOM.removeEventListener("pointerdown", handleUserInteract);
+        view.scrollDOM.removeEventListener("touchstart", handleUserInteract);
         view.destroy();
         viewRef.current = null;
       };
@@ -538,8 +555,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
           onExpandBlock,
         }),
       });
-      // Re-measure gutter positions after decorations (e.g., fold widgets) settle
-      requestAnimationFrame(() => onScrollRef.current());
+      // Re-measure gutter positions after decorations settle without triggering scroll-sync
+      requestAnimationFrame(() => (onLayoutChangeRef.current ?? onScrollRef.current)());
     }, [
       side,
       hunks,

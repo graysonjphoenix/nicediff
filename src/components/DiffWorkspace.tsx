@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Extension } from "@codemirror/state";
-import { FolderOpen, Lock, Search } from "lucide-react";
+import { FolderOpen, GitBranch, Lock, Search } from "lucide-react";
 import type {
   DiffHunk,
   DiffResult,
@@ -93,9 +93,15 @@ export function DiffWorkspace({
   const [redrawTick, setRedrawTick] = useState(0);
   const [expandedBlocks, setExpandedBlocks] = useState<Set<string>>(() => new Set());
   const rafRef = useRef<number | null>(null);
-  const syncLockRef = useRef<{ source: "left" | "right" | null; timer: number }>({
-    source: null,
-    timer: 0,
+  const userScrollOwnerRef = useRef<{ pane: "left" | "right" | null; until: number }>({
+    pane: null,
+    until: 0,
+  });
+  const programmaticScrollRef = useRef<
+    Record<"left" | "right", { top: number; until: number }>
+  >({
+    left: { top: -1, until: 0 },
+    right: { top: -1, until: 0 },
   });
 
   useEffect(() => {
@@ -117,20 +123,27 @@ export function DiffWorkspace({
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      if (syncLockRef.current.timer) window.clearTimeout(syncLockRef.current.timer);
     };
+  }, []);
+
+  const markUserScrollOwner = useCallback((pane: "left" | "right") => {
+    userScrollOwnerRef.current = { pane, until: performance.now() + 650 };
   }, []);
 
   const syncScrollFrom = useCallback(
     (source: "left" | "right") => {
       scheduleRedraw();
       if (!syncScroll || viewMode !== "side-by-side") return;
-      if (syncLockRef.current.source && syncLockRef.current.source !== source) {
+
+      const now = performance.now();
+      const owner = userScrollOwnerRef.current;
+      if (owner.pane && owner.until > now && owner.pane !== source) {
         return;
       }
 
       const srcPane = source === "left" ? leftPaneRef.current : rightPaneRef.current;
-      const dstPane = source === "left" ? rightPaneRef.current : leftPaneRef.current;
+      const dstKey: "left" | "right" = source === "left" ? "right" : "left";
+      const dstPane = dstKey === "left" ? leftPaneRef.current : rightPaneRef.current;
       const srcView = srcPane?.getView();
       const dstView = dstPane?.getView();
       if (!srcView || !dstView) return;
@@ -138,11 +151,10 @@ export function DiffWorkspace({
       const srcDom = srcView.scrollDOM;
       const dstDom = dstView.scrollDOM;
 
-      syncLockRef.current.source = source;
-      window.clearTimeout(syncLockRef.current.timer);
-      syncLockRef.current.timer = window.setTimeout(() => {
-        syncLockRef.current.source = null;
-      }, 65);
+      const prog = programmaticScrollRef.current[source];
+      if (prog.until > now && Math.abs(srcDom.scrollTop - prog.top) <= 3) {
+        return;
+      }
 
       const srcCenterY = srcDom.scrollTop + srcDom.clientHeight * 0.5;
       const srcBlock = srcView.lineBlockAtHeight(Math.max(0, srcCenterY));
@@ -166,7 +178,11 @@ export function DiffWorkspace({
         Math.min(maxScroll, desiredCenterY - dstDom.clientHeight * 0.5)
       );
 
-      if (Math.abs(dstDom.scrollTop - nextTop) > 0.5) {
+      if (Math.abs(dstDom.scrollTop - nextTop) > 1) {
+        programmaticScrollRef.current[dstKey] = {
+          top: nextTop,
+          until: performance.now() + 200,
+        };
         dstDom.scrollTop = nextTop;
       }
       scheduleRedraw();
@@ -178,15 +194,13 @@ export function DiffWorkspace({
     (hunk: DiffHunk) => {
       onSelectHunk(hunk);
       if (viewMode === "side-by-side") {
-        syncLockRef.current.source = "left";
-        window.clearTimeout(syncLockRef.current.timer);
+        const until = performance.now() + 220;
+        programmaticScrollRef.current.left = { top: -1, until };
+        programmaticScrollRef.current.right = { top: -1, until };
+        userScrollOwnerRef.current = { pane: null, until: 0 };
         leftPaneRef.current?.scrollToLine(hunk.leftStart, "center");
         rightPaneRef.current?.scrollToLine(hunk.rightStart, "center");
-        syncLockRef.current.timer = window.setTimeout(() => {
-          syncLockRef.current.source = null;
-          scheduleRedraw();
-        }, 90);
-        scheduleRedraw();
+        requestAnimationFrame(() => scheduleRedraw());
       }
     },
     [onSelectHunk, viewMode, scheduleRedraw]
@@ -255,10 +269,19 @@ export function DiffWorkspace({
                 <Lock size={10} />
               </span>
             )}
+            {leftFile.branchLabel && (
+              <span className="branch-pill" title={`Git ref: ${leftFile.branchLabel}`}>
+                <GitBranch size={10} />
+                {leftFile.branchLabel}
+              </span>
+            )}
             <span className="pane-filename">{leftFile.title}</span>
-            {leftFile.path && (
-              <span className="pane-path" title={leftFile.path}>
-                {leftFile.path}
+            {(leftFile.displayPath ?? leftFile.path) && (
+              <span
+                className="pane-path"
+                title={leftFile.displayPath ?? leftFile.path ?? ""}
+              >
+                {leftFile.displayPath ?? leftFile.path}
               </span>
             )}
           </div>
@@ -291,10 +314,22 @@ export function DiffWorkspace({
                 <Lock size={10} />
               </span>
             )}
+            {rightFile.branchLabel && (
+              <span
+                className="branch-pill right"
+                title={`Git ref: ${rightFile.branchLabel}`}
+              >
+                <GitBranch size={10} />
+                {rightFile.branchLabel}
+              </span>
+            )}
             <span className="pane-filename">{rightFile.title}</span>
-            {rightFile.path && (
-              <span className="pane-path" title={rightFile.path}>
-                {rightFile.path}
+            {(rightFile.displayPath ?? rightFile.path) && (
+              <span
+                className="pane-path"
+                title={rightFile.displayPath ?? rightFile.path ?? ""}
+              >
+                {rightFile.displayPath ?? rightFile.path}
               </span>
             )}
           </div>
@@ -342,6 +377,8 @@ export function DiffWorkspace({
               onExpandBlock={handleExpandBlock}
               onChange={onLeftContentChange}
               onScroll={() => syncScrollFrom("left")}
+              onLayoutChange={scheduleRedraw}
+              onUserInteract={() => markUserScrollOwner("left")}
               onSaveShortcut={noopSave}
             />
 
@@ -371,6 +408,8 @@ export function DiffWorkspace({
               onExpandBlock={handleExpandBlock}
               onChange={onRightContentChange}
               onScroll={() => syncScrollFrom("right")}
+              onLayoutChange={scheduleRedraw}
+              onUserInteract={() => markUserScrollOwner("right")}
               onSaveShortcut={noopSave}
             />
           </>
