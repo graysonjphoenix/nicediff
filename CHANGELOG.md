@@ -5,6 +5,16 @@ All notable changes to **Nice Diff** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-17
+
+### Added
+- **3-Way Merge Inline Highlighting & Policy Switcher**: Added `Highlight chars (IDEA)` / `Highlight words` / `Highlight lines` / `Do not highlight` selector to the 3-Way Merge toolbar, with character-level inline highlights inside both non-conflicting and red conflict blocks (preserving all resolved chunks and edits when switching modes).
+- **Persistent Viewer Preferences**: Automatically remembers highlight policy, whitespace policy, diff algorithm, view mode, theme, sync scroll, collapse unchanged, and soft wrap across multi-file `git difftool` / `git mergetool` runs and future launches.
+
+### Fixed
+- **Unified 3-Way Merge Undo / Redo**: Replaced text-only CodeMirror undo in Merge mode with a unified snapshot history stack that atomically restores center text, chunk resolution states, curved connector ribbons, diagonal append arrows, and `×` Ignore actions via `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` (or header buttons) regardless of focus.
+- **Immediate Merge Ribbon Refresh & Canvas Connectors**: Replaced SVG gutter ribbons with full-buffer Retina HTML5 Canvas in both 2-Way Diff and 3-Way Merge (eliminating macOS WKWebView 256px tile-tearing / split-ribbon glitches) and scheduled redraws strictly after CodeMirror 6 post-edit DOM measurement (`requestMeasure`).
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

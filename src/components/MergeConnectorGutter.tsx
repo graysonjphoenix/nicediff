@@ -75,38 +75,38 @@ function DiagonalAppendLeftIcon() {
   );
 }
 
-function colorsForChunk(
+function cssVarNamesForChunk(
   chunk: LiveMergeChunk,
   side: "left" | "right"
-): { fill: string; stroke: string } {
+): { fillVar: string; strokeVar: string } {
   if (chunk.kind === "conflict") {
     return {
-      fill: "var(--diff-conflict-band)",
-      stroke: "var(--diff-conflict-border)",
+      fillVar: "--diff-conflict-band",
+      strokeVar: "--diff-conflict-border",
     };
   }
   if (side === "left") {
     const isInsert = chunk.baseEnd === chunk.baseStart && chunk.leftEnd > chunk.leftStart;
     const isDelete = chunk.leftEnd === chunk.leftStart && chunk.baseEnd > chunk.baseStart;
     if (isInsert) {
-      return { fill: "var(--diff-insert-band)", stroke: "var(--diff-insert-border)" };
+      return { fillVar: "--diff-insert-band", strokeVar: "--diff-insert-border" };
     }
     if (isDelete) {
-      return { fill: "var(--diff-delete-band)", stroke: "var(--diff-delete-border)" };
+      return { fillVar: "--diff-delete-band", strokeVar: "--diff-delete-border" };
     }
   } else {
     const isInsert = chunk.baseEnd === chunk.baseStart && chunk.rightEnd > chunk.rightStart;
     const isDelete = chunk.rightEnd === chunk.rightStart && chunk.baseEnd > chunk.baseStart;
     if (isInsert) {
-      return { fill: "var(--diff-insert-band)", stroke: "var(--diff-insert-border)" };
+      return { fillVar: "--diff-insert-band", strokeVar: "--diff-insert-border" };
     }
     if (isDelete) {
-      return { fill: "var(--diff-delete-band)", stroke: "var(--diff-delete-border)" };
+      return { fillVar: "--diff-delete-band", strokeVar: "--diff-delete-border" };
     }
   }
   return {
-    fill: "var(--diff-modify-band)",
-    stroke: "var(--diff-modify-border)",
+    fillVar: "--diff-modify-band",
+    strokeVar: "--diff-modify-border",
   };
 }
 
@@ -122,19 +122,34 @@ export function MergeConnectorGutter({
   onSelectChunk,
 }: MergeConnectorGutterProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const geomsRef = useRef<GutterGeom[]>([]);
   const [geoms, setGeoms] = useState<GutterGeom[]>([]);
+  const [themeTick, setThemeTick] = useState(0);
+
+  // Re-paint canvas automatically whenever data-theme toggles between dark & light
+  useEffect(() => {
+    const obs = new MutationObserver(() => setThemeTick((t) => t + 1));
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     const leftPane = leftPaneRef.current;
     const rightPane = rightPaneRef.current;
     const container = containerRef.current;
-    if (!leftPane || !rightPane || !container) {
+    const canvas = canvasRef.current;
+    if (!leftPane || !rightPane || !container || !canvas) {
+      geomsRef.current = [];
       setGeoms([]);
       return;
     }
 
     const height = container.clientHeight || 800;
-    const margin = 80;
+    const margin = 120;
     const visible: GutterGeom[] = [];
 
     for (const chunk of chunks) {
@@ -164,57 +179,89 @@ export function MergeConnectorGutter({
       });
     }
 
+    geomsRef.current = visible;
     setGeoms(visible);
-  }, [chunks, side, leftPaneRef, rightPaneRef, redrawTick]);
 
-  const cx = GUTTER_WIDTH * 0.5;
+    // Draw ribbons on a full-buffer Retina Canvas to avoid macOS WKWebView SVG tile tearing
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.max(1, Math.round(GUTTER_WIDTH * dpr));
+    const targetH = Math.max(1, Math.round(height * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, GUTTER_WIDTH, height);
+
+    const style = getComputedStyle(container);
+    const activeStroke =
+      style.getPropertyValue("--diff-active-outline").trim() || "#6fa8ff";
+    const cx = GUTTER_WIDTH * 0.5;
+
+    for (const { chunk, lTop, lBot, rTop, rBot } of visible) {
+      const isActive = chunk.id === activeChunkId;
+      const { fillVar, strokeVar } = cssVarNamesForChunk(chunk, side);
+      const fillColor = style.getPropertyValue(fillVar).trim() || "rgba(80,120,180,0.35)";
+      const strokeColor = isActive
+        ? activeStroke
+        : style.getPropertyValue(strokeVar).trim() || "#4e88cc";
+
+      const lBotDraw = lBot === lTop ? lTop + 1.5 : lBot;
+      const rBotDraw = rBot === rTop ? rTop + 1.5 : rBot;
+
+      ctx.beginPath();
+      ctx.moveTo(0, lTop);
+      ctx.bezierCurveTo(cx, lTop, cx, rTop, GUTTER_WIDTH, rTop);
+      ctx.lineTo(GUTTER_WIDTH, rBotDraw);
+      ctx.bezierCurveTo(cx, rBotDraw, cx, lBotDraw, 0, lBotDraw);
+      ctx.closePath();
+      ctx.fillStyle = fillColor;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(0, lTop);
+      ctx.bezierCurveTo(cx, lTop, cx, rTop, GUTTER_WIDTH, rTop);
+      ctx.moveTo(0, lBotDraw);
+      ctx.bezierCurveTo(cx, lBotDraw, cx, rBotDraw, GUTTER_WIDTH, rBotDraw);
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = isActive ? 1.8 : 1;
+      ctx.stroke();
+    }
+  }, [chunks, side, activeChunkId, leftPaneRef, rightPaneRef, redrawTick, themeTick]);
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickY = e.clientY - rect.top;
+    const t = Math.max(0, Math.min(1, (e.clientX - rect.left) / GUTTER_WIDTH));
+    // Smoothstep approximation of horizontal cubic Bezier progress
+    const ease = t * t * (3 - 2 * t);
+
+    for (const g of geomsRef.current) {
+      const topAtX = g.lTop + (g.rTop - g.lTop) * ease;
+      const botAtX = g.lBot + (g.rBot - g.lBot) * ease;
+      const minY = Math.min(topAtX, botAtX) - 4;
+      const maxY = Math.max(topAtX, botAtX) + 4;
+      if (clickY >= minY && clickY <= maxY) {
+        onSelectChunk(g.chunk);
+        return;
+      }
+    }
+  };
+
   const height = containerRef.current?.clientHeight ?? 800;
 
   return (
     <div ref={containerRef} className="merge-gutter">
-      <svg className="connector-svg" width={GUTTER_WIDTH} height="100%">
-        {geoms.map(({ chunk, lTop, lBot, rTop, rBot }) => {
-          const isActive = chunk.id === activeChunkId;
-          const colors = colorsForChunk(chunk, side);
-          const strokeColor = isActive ? "var(--diff-active-outline)" : colors.stroke;
-
-          const lBotDraw = lBot === lTop ? lTop + 1.5 : lBot;
-          const rBotDraw = rBot === rTop ? rTop + 1.5 : rBot;
-
-          const fillPath = [
-            `M 0 ${lTop}`,
-            `C ${cx} ${lTop}, ${cx} ${rTop}, ${GUTTER_WIDTH} ${rTop}`,
-            `L ${GUTTER_WIDTH} ${rBotDraw}`,
-            `C ${cx} ${rBotDraw}, ${cx} ${lBotDraw}, 0 ${lBotDraw}`,
-            "Z",
-          ].join(" ");
-
-          const topStroke = `M 0 ${lTop} C ${cx} ${lTop}, ${cx} ${rTop}, ${GUTTER_WIDTH} ${rTop}`;
-          const botStroke = `M 0 ${lBotDraw} C ${cx} ${lBotDraw}, ${cx} ${rBotDraw}, ${GUTTER_WIDTH} ${rBotDraw}`;
-
-          return (
-            <g
-              key={chunk.id}
-              style={{ pointerEvents: "auto", cursor: "pointer" }}
-              onClick={() => onSelectChunk(chunk)}
-            >
-              <path d={fillPath} fill={colors.fill} />
-              <path
-                d={topStroke}
-                fill="none"
-                stroke={strokeColor}
-                strokeWidth={isActive ? 1.8 : 1}
-              />
-              <path
-                d={botStroke}
-                fill="none"
-                stroke={strokeColor}
-                strokeWidth={isActive ? 1.8 : 1}
-              />
-            </g>
-          );
-        })}
-      </svg>
+      <canvas
+        ref={canvasRef}
+        className="connector-svg"
+        style={{ width: GUTTER_WIDTH, height: "100%", pointerEvents: "auto", cursor: "pointer" }}
+        onClick={handleCanvasClick}
+      />
 
       {geoms.map(({ chunk, lTop, rTop }) => {
         const anchorY = Math.round((side === "left" ? lTop : rTop) + 2);

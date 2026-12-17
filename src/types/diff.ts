@@ -104,6 +104,9 @@ export interface MergeChunk {
   leftEnd: number;
   rightStart: number;
   rightEnd: number;
+  leftInline: InlineSpan[];
+  baseInline: InlineSpan[];
+  rightInline: InlineSpan[];
 }
 
 export interface MergeStats {

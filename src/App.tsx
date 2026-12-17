@@ -19,6 +19,7 @@ import type {
   ThemeMode,
   ViewMode,
 } from "./types/diff";
+import { loadUserPrefs, saveUserPrefs } from "./utils/prefs";
 import { Toolbar } from "./components/Toolbar";
 import { DiffWorkspace } from "./components/DiffWorkspace";
 import { MergeWorkspace } from "./components/MergeWorkspace";
@@ -235,20 +236,47 @@ interface MergeSessionState {
 }
 
 export function App() {
+  const initialPrefs = useRef(loadUserPrefs()).current;
+
   const [screen, setScreen] = useState<"welcome" | "diff" | "merge">("welcome");
-  const [theme, setTheme] = useState<ThemeMode>("dark");
-  const [viewMode, setViewMode] = useState<ViewMode>("side-by-side");
-  const [syncScroll, setSyncScroll] = useState(true);
-  const [collapseUnchanged, setCollapseUnchanged] = useState(false);
-  const [wordWrap, setWordWrap] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(initialPrefs.theme);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialPrefs.viewMode);
+  const [syncScroll, setSyncScroll] = useState(initialPrefs.syncScroll);
+  const [collapseUnchanged, setCollapseUnchanged] = useState(
+    initialPrefs.collapseUnchanged
+  );
+  const [wordWrap, setWordWrap] = useState(initialPrefs.wordWrap);
   const [showGitModal, setShowGitModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const [options, setOptions] = useState<DiffOptions>({
-    ignorePolicy: "none",
-    highlightPolicy: "chars",
-    algorithm: "myers",
+    ignorePolicy: initialPrefs.ignorePolicy,
+    highlightPolicy: initialPrefs.highlightPolicy,
+    algorithm: initialPrefs.algorithm,
   });
+
+  // Persist viewer preferences across multi-file git difftool / git mergetool launches
+  useEffect(() => {
+    saveUserPrefs({
+      theme,
+      viewMode,
+      ignorePolicy: options.ignorePolicy,
+      highlightPolicy: options.highlightPolicy,
+      algorithm: options.algorithm,
+      syncScroll,
+      collapseUnchanged,
+      wordWrap,
+    });
+  }, [
+    theme,
+    viewMode,
+    options.ignorePolicy,
+    options.highlightPolicy,
+    options.algorithm,
+    syncScroll,
+    collapseUnchanged,
+    wordWrap,
+  ]);
 
   const [leftFile, setLeftFile] = useState<PaneFileState>(() =>
     makePane("Left", "", true)
@@ -359,7 +387,11 @@ export function App() {
             localPayload.content,
             baseContent,
             remotePayload.content,
-            { ignorePolicy: "none", highlightPolicy: "chars", algorithm: "myers" }
+            {
+              ignorePolicy: initialPrefs.ignorePolicy,
+              highlightPolicy: initialPrefs.highlightPolicy,
+              algorithm: initialPrefs.algorithm,
+            }
           );
           if (!active) return;
 
@@ -639,7 +671,11 @@ export function App() {
         MERGE_DEMO_LOCAL,
         MERGE_DEMO_BASE,
         MERGE_DEMO_REMOTE,
-        { ignorePolicy: "none", highlightPolicy: "chars", algorithm: "myers" }
+        {
+          ignorePolicy: options.ignorePolicy,
+          highlightPolicy: options.highlightPolicy,
+          algorithm: options.algorithm,
+        }
       );
       setMergeSession({
         localFile: makePane("Local (Yours) — server.ts", MERGE_DEMO_LOCAL, true),
@@ -655,7 +691,7 @@ export function App() {
     } catch (err) {
       showToast(`Failed to open merge demo: ${String(err)}`);
     }
-  }, [showToast]);
+  }, [showToast, options.ignorePolicy, options.highlightPolicy, options.algorithm]);
 
   // Browser-only preview mode (?preview=diff-dark | diff-light | merge-dark) for docs screenshots
   useEffect(() => {
@@ -807,9 +843,13 @@ export function App() {
           outputLineEnding={mergeSession.outputLineEnding}
           initialChunks={mergeSession.chunks}
           invokedFromCli={mergeSession.invokedFromCli}
+          highlightPolicy={options.highlightPolicy}
           theme={theme}
           syncScroll={syncScroll}
           wordWrap={wordWrap}
+          onHighlightPolicyChange={(nextPolicy) =>
+            setOptions((prev) => ({ ...prev, highlightPolicy: nextPolicy }))
+          }
           onToggleSyncScroll={() => setSyncScroll((v) => !v)}
           onToggleWordWrap={() => setWordWrap((v) => !v)}
           onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use similar::{Algorithm, DiffOp, TextDiff};
 
-use super::two_way::{DiffAlgorithm, DiffOptions, IgnorePolicy};
+use super::two_way::{compute_inline_spans, DiffAlgorithm, DiffOptions, IgnorePolicy, InlineSpan};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +23,9 @@ pub struct MergeChunk {
     pub left_end: usize,
     pub right_start: usize,
     pub right_end: usize,
+    pub left_inline: Vec<InlineSpan>,
+    pub base_inline: Vec<InlineSpan>,
+    pub right_inline: Vec<InlineSpan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -127,13 +130,11 @@ fn map_base_range_to_side(bs: usize, be: usize, changes: &[SideChange]) -> (usiz
 
     for ch in changes {
         if ch.base_end < bs || (ch.base_end == bs && ch.base_start < bs) {
-            // Strictly before [bs, be)
             delta += (ch.side_end as isize - ch.side_start as isize)
                 - (ch.base_end as isize - ch.base_start as isize);
             continue;
         }
         if ch.base_start == bs && ch.base_end == bs {
-            // Pure insertion right at bs
             if ss.is_none() {
                 ss = Some(ch.side_start);
             }
@@ -143,7 +144,6 @@ fn map_base_range_to_side(bs: usize, be: usize, changes: &[SideChange]) -> (usiz
         if ch.base_start > be || (ch.base_start == be && ch.base_end > be) {
             break;
         }
-        // Overlaps [bs, be)
         if ss.is_none() {
             if bs <= ch.base_start {
                 ss = Some((bs as isize + delta) as usize);
@@ -164,7 +164,26 @@ fn slices_equal(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x == y)
 }
 
-/// Computes IntelliJ IDEA / diff3-style three-way merge chunks from `(local, base, remote)`.
+fn merge_overlapping_spans(mut spans: Vec<InlineSpan>) -> Vec<InlineSpan> {
+    if spans.len() <= 1 {
+        return spans;
+    }
+    spans.sort_by_key(|s| (s.line, s.from_col, s.to_col));
+    let mut merged: Vec<InlineSpan> = Vec::with_capacity(spans.len());
+    for s in spans {
+        if let Some(last) = merged.last_mut() {
+            if last.line == s.line && s.from_col <= last.to_col {
+                last.to_col = last.to_col.max(s.to_col);
+                continue;
+            }
+        }
+        merged.push(s);
+    }
+    merged
+}
+
+/// Computes IntelliJ IDEA / diff3-style three-way merge chunks from `(local, base, remote)`
+/// including per-character / per-word inline highlight spans.
 pub fn compute_three_way_merge(
     local_text: &str,
     base_text: &str,
@@ -196,7 +215,6 @@ pub fn compute_three_way_merge(
     let left_changes = compute_base_to_side_changes(&base_norm, &local_norm, alg);
     let right_changes = compute_base_to_side_changes(&base_norm, &remote_norm, alg);
 
-    // Collect all base intervals from both sides and coalesce overlapping/touching ones
     let mut raw_intervals: Vec<(usize, usize)> =
         Vec::with_capacity(left_changes.len() + right_changes.len());
     for c in &left_changes {
@@ -210,7 +228,6 @@ pub fn compute_three_way_merge(
     let mut merged_intervals: Vec<(usize, usize)> = Vec::new();
     for (s, e) in raw_intervals {
         if let Some(last) = merged_intervals.last_mut() {
-            // Overlap or same boundary (including two pure insertions at the exact same line)
             if s < last.1 || (s == last.1 && (s == e || last.0 == last.1)) {
                 last.1 = last.1.max(e);
                 continue;
@@ -261,6 +278,61 @@ pub fn compute_three_way_merge(
             (false, false) => unreachable!(),
         };
 
+        let raw_base = &base_raw[bs..be];
+        let raw_left = &local_raw[ls..le];
+        let raw_right = &remote_raw[rs..re];
+
+        let (left_inline, base_inline, right_inline) = match kind {
+            MergeConflictKind::LeftOnly => {
+                if !raw_base.is_empty() && !raw_left.is_empty() {
+                    let (b_sp, l_sp) = compute_inline_spans(raw_base, bs, raw_left, ls, options);
+                    (l_sp, b_sp, Vec::new())
+                } else {
+                    (Vec::new(), Vec::new(), Vec::new())
+                }
+            }
+            MergeConflictKind::RightOnly => {
+                if !raw_base.is_empty() && !raw_right.is_empty() {
+                    let (b_sp, r_sp) = compute_inline_spans(raw_base, bs, raw_right, rs, options);
+                    (Vec::new(), b_sp, r_sp)
+                } else {
+                    (Vec::new(), Vec::new(), Vec::new())
+                }
+            }
+            MergeConflictKind::BothSame => {
+                if !raw_base.is_empty() && !raw_left.is_empty() {
+                    let (b_sp, l_sp) = compute_inline_spans(raw_base, bs, raw_left, ls, options);
+                    let (_, r_sp) = compute_inline_spans(raw_base, bs, raw_right, rs, options);
+                    (l_sp, b_sp, r_sp)
+                } else {
+                    (Vec::new(), Vec::new(), Vec::new())
+                }
+            }
+            MergeConflictKind::Conflict => {
+                if !raw_base.is_empty() {
+                    let (bl_sp, l_sp) = if !raw_left.is_empty() {
+                        compute_inline_spans(raw_base, bs, raw_left, ls, options)
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    let (br_sp, r_sp) = if !raw_right.is_empty() {
+                        compute_inline_spans(raw_base, bs, raw_right, rs, options)
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    let mut combined_base = bl_sp;
+                    combined_base.extend(br_sp);
+                    (l_sp, merge_overlapping_spans(combined_base), r_sp)
+                } else if !raw_left.is_empty() && !raw_right.is_empty() {
+                    // Add/add conflict (empty base): highlight inline differences between Local and Remote
+                    let (l_sp, r_sp) = compute_inline_spans(raw_left, ls, raw_right, rs, options);
+                    (l_sp, Vec::new(), r_sp)
+                } else {
+                    (Vec::new(), Vec::new(), Vec::new())
+                }
+            }
+        };
+
         chunks.push(MergeChunk {
             id: chunks.len(),
             kind,
@@ -270,6 +342,9 @@ pub fn compute_three_way_merge(
             left_end: le,
             right_start: rs,
             right_end: re,
+            left_inline,
+            base_inline,
+            right_inline,
         });
     }
 
@@ -304,6 +379,11 @@ mod tests {
         assert_eq!(res.stats.left_only, 1);
         assert_eq!(res.stats.right_only, 1);
         assert_eq!(res.stats.both_same, 1);
+        // Verify inline char spans were generated for Conflict & LeftOnly/RightOnly
+        assert!(!res.chunks[0].left_inline.is_empty());
+        assert!(!res.chunks[1].right_inline.is_empty());
+        assert!(!res.chunks[3].left_inline.is_empty());
+        assert!(!res.chunks[3].right_inline.is_empty());
     }
 
     #[test]
@@ -318,6 +398,9 @@ mod tests {
         assert_eq!((res.chunks[0].base_start, res.chunks[0].base_end), (1, 1));
         assert_eq!((res.chunks[0].left_start, res.chunks[0].left_end), (1, 2));
         assert_eq!((res.chunks[0].right_start, res.chunks[0].right_end), (1, 2));
+        // Empty base add/add conflict highlights "left" vs "right"
+        assert!(!res.chunks[0].left_inline.is_empty());
+        assert!(!res.chunks[0].right_inline.is_empty());
     }
 
     #[test]

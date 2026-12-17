@@ -396,7 +396,7 @@ fn diff_line_pair_words(
     }
 }
 
-fn compute_inline_spans(
+pub(crate) fn compute_inline_spans(
     left_slice: &[&str],
     left_start: usize,
     right_slice: &[&str],

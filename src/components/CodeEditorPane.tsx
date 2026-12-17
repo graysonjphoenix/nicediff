@@ -57,6 +57,7 @@ export interface EditorPaneHandle {
   getLineRangeY: (startLine: number, endLine: number) => { top: number; bottom: number };
   getDocumentHeight: () => number;
   scrollToLine: (lineIndex: number, align?: "center" | "start") => void;
+  ensureRangeVisible: (startLine: number, endLine: number) => void;
   applyChanges: (spec: ChangeSpec) => void;
   triggerUndo: () => void;
   triggerRedo: () => void;
@@ -154,9 +155,11 @@ function buildDiffDecorations(
       }
 
       if (
-        hunk.kind === "modify" &&
+        (hunk.kind === "modify" || hunk.kind === "conflict") &&
         (payload.highlightPolicy === "words" || payload.highlightPolicy === "chars")
       ) {
+        const inlineClass =
+          hunk.kind === "conflict" ? "diff-inline-conflict" : "diff-inline-modify";
         const spans = payload.side === "left" ? hunk.leftInline : hunk.rightInline;
         for (const span of spans) {
           if (span.line < 0 || span.line >= totalLines) continue;
@@ -167,7 +170,7 @@ function buildDiffDecorations(
             entries.push({
               from,
               to,
-              deco: Decoration.mark({ class: "diff-inline-modify" }),
+              deco: Decoration.mark({ class: inlineClass }),
             });
           }
         }
@@ -334,6 +337,8 @@ export interface CodeEditorPaneProps {
   onLayoutChange?: () => void;
   onUserInteract?: () => void;
   onSaveShortcut: () => void;
+  onUndoShortcut?: () => void;
+  onRedoShortcut?: () => void;
 }
 
 export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
@@ -358,6 +363,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
       onLayoutChange,
       onUserInteract,
       onSaveShortcut,
+      onUndoShortcut,
+      onRedoShortcut,
     } = props;
 
     const hostRef = useRef<HTMLDivElement | null>(null);
@@ -374,6 +381,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     const onLayoutChangeRef = useRef(onLayoutChange);
     const onUserInteractRef = useRef(onUserInteract);
     const onSaveRef = useRef(onSaveShortcut);
+    const onUndoRef = useRef(onUndoShortcut);
+    const onRedoRef = useRef(onRedoShortcut);
     const suppressExternalSyncRef = useRef(false);
 
     onChangeRef.current = onChange;
@@ -382,16 +391,48 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     onLayoutChangeRef.current = onLayoutChange;
     onUserInteractRef.current = onUserInteract;
     onSaveRef.current = onSaveShortcut;
+    onUndoRef.current = onUndoShortcut;
+    onRedoRef.current = onRedoShortcut;
 
     useEffect(() => {
       if (!hostRef.current) return;
 
-      const saveKeymap = keymap.of([
+      const customKeymap = keymap.of([
         {
           key: "Mod-s",
           run: () => {
             onSaveRef.current();
             return true;
+          },
+        },
+        {
+          key: "Mod-z",
+          run: () => {
+            if (onUndoRef.current) {
+              onUndoRef.current();
+              return true;
+            }
+            return false;
+          },
+        },
+        {
+          key: "Mod-Shift-z",
+          run: () => {
+            if (onRedoRef.current) {
+              onRedoRef.current();
+              return true;
+            }
+            return false;
+          },
+        },
+        {
+          key: "Mod-y",
+          run: () => {
+            if (onRedoRef.current) {
+              onRedoRef.current();
+              return true;
+            }
+            return false;
           },
         },
       ]);
@@ -407,7 +448,7 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
           bracketMatching(),
           search({ top: true }),
           highlightSelectionMatches(),
-          saveKeymap,
+          customKeymap,
           keymap.of([
             ...defaultKeymap,
             ...historyKeymap,
@@ -443,8 +484,12 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
               }
               onChangeRef.current(update.state.doc.toString());
             }
-            if (update.geometryChanged || update.viewportChanged) {
-              (onLayoutChangeRef.current ?? onScrollRef.current)();
+            if (update.docChanged || update.geometryChanged || update.viewportChanged) {
+              update.view.requestMeasure({
+                read: () => {
+                  (onLayoutChangeRef.current ?? onScrollRef.current)();
+                },
+              });
             }
           }),
         ],
@@ -555,8 +600,12 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
           onExpandBlock,
         }),
       });
-      // Re-measure gutter positions after decorations settle without triggering scroll-sync
-      requestAnimationFrame(() => (onLayoutChangeRef.current ?? onScrollRef.current)());
+      // Re-measure gutter positions strictly AFTER CodeMirror finishes DOM layout
+      view.requestMeasure({
+        read: () => {
+          (onLayoutChangeRef.current ?? onScrollRef.current)();
+        },
+      });
     }, [
       side,
       hunks,
@@ -619,6 +668,48 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
             effects: EditorView.scrollIntoView(pos, {
               y: align,
             }),
+          });
+        },
+        ensureRangeVisible: (startLine: number, endLine: number) => {
+          const view = viewRef.current;
+          if (!view) return;
+          view.requestMeasure({
+            read: () => {
+              const doc = view.state.doc;
+              if (doc.lines === 0) return null;
+              const s = Math.max(1, Math.min(startLine + 1, doc.lines));
+              const e = Math.max(s, Math.min(Math.max(endLine, startLine + 1), doc.lines));
+              const scrollDom = view.scrollDOM;
+              const scrollRect = scrollDom.getBoundingClientRect();
+              const baseOffset = view.documentTop - scrollRect.top;
+              const topY = baseOffset + view.lineBlockAt(doc.line(s).from).top;
+              const botY = baseOffset + view.lineBlockAt(doc.line(e).from).bottom;
+              const viewH = scrollDom.clientHeight;
+              const margin = 28;
+              // Only scroll if the bottom of the applied block spilled past the viewport bottom
+              if (botY > viewH - margin) {
+                const delta = Math.min(botY - (viewH - margin), Math.max(0, topY - margin));
+                if (delta > 1) {
+                  return Math.min(
+                    scrollDom.scrollHeight - viewH,
+                    scrollDom.scrollTop + delta
+                  );
+                }
+              }
+              return null;
+            },
+            write: (nextTop) => {
+              if (nextTop !== null) {
+                view.scrollDOM.scrollTop = nextTop;
+                view.requestMeasure({
+                  read: () => {
+                    (onLayoutChangeRef.current ?? onScrollRef.current)();
+                  },
+                });
+              } else {
+                (onLayoutChangeRef.current ?? onScrollRef.current)();
+              }
+            },
           });
         },
         applyChanges: (spec: ChangeSpec) => {

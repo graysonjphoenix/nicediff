@@ -363,6 +363,32 @@ function computeJsFallbackMerge(
       kind = "conflict";
       conflicts++;
     }
+    const leftInline: DiffResult["hunks"][number]["leftInline"] = [];
+    const baseInline: DiffResult["hunks"][number]["leftInline"] = [];
+    const rightInline: DiffResult["hunks"][number]["rightInline"] = [];
+    if (options.highlightPolicy === "chars" || options.highlightPolicy === "words") {
+      const bLines = baseLines.slice(bs, be);
+      const lLines = localLines.slice(ls, le);
+      const rLines = remoteLines.slice(rs, re);
+      if (bLines.length > 0 && lLines.length > 0 && lCh) {
+        const cnt = Math.min(bLines.length, lLines.length);
+        for (let k = 0; k < cnt; k++) {
+          computeFallbackCharSpans(bLines[k], bs + k, lLines[k], ls + k, baseInline, leftInline);
+        }
+      }
+      if (bLines.length > 0 && rLines.length > 0 && rCh) {
+        const cnt = Math.min(bLines.length, rLines.length);
+        for (let k = 0; k < cnt; k++) {
+          computeFallbackCharSpans(bLines[k], bs + k, rLines[k], rs + k, baseInline, rightInline);
+        }
+      }
+      if (bLines.length === 0 && lLines.length > 0 && rLines.length > 0) {
+        const cnt = Math.min(lLines.length, rLines.length);
+        for (let k = 0; k < cnt; k++) {
+          computeFallbackCharSpans(lLines[k], ls + k, rLines[k], rs + k, leftInline, rightInline);
+        }
+      }
+    }
     chunks.push({
       id: chunks.length,
       kind,
@@ -372,6 +398,9 @@ function computeJsFallbackMerge(
       leftEnd: le,
       rightStart: rs,
       rightEnd: re,
+      leftInline,
+      baseInline,
+      rightInline,
     });
   }
 

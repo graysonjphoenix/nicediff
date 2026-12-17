@@ -20,8 +20,10 @@ import {
   WrapText,
   XCircle,
 } from "lucide-react";
+import { computeMerge } from "../services/tauri";
 import type {
   DiffHunk,
+  HighlightPolicy,
   MergeChunk,
   PaneFileState,
   ThemeMode,
@@ -44,9 +46,11 @@ export interface MergeWorkspaceProps {
   outputLineEnding: string;
   initialChunks: MergeChunk[];
   invokedFromCli: boolean;
+  highlightPolicy: HighlightPolicy;
   theme: ThemeMode;
   syncScroll: boolean;
   wordWrap: boolean;
+  onHighlightPolicyChange: (policy: HighlightPolicy) => void;
   onToggleSyncScroll: () => void;
   onToggleWordWrap: () => void;
   onToggleTheme: () => void;
@@ -55,6 +59,14 @@ export interface MergeWorkspaceProps {
   onApplyMerge: (mergedContent: string) => Promise<void>;
   onAbortMerge: () => Promise<void>;
 }
+
+interface MergeSnapshot {
+  content: string;
+  chunks: LiveMergeChunk[];
+  activeChunkId: number | null;
+}
+
+const MAX_HISTORY = 120;
 
 function toLiveChunks(chunks: MergeChunk[]): LiveMergeChunk[] {
   return chunks.map((c) => ({
@@ -66,6 +78,10 @@ function toLiveChunks(chunks: MergeChunk[]): LiveMergeChunk[] {
     leftApplied: false,
     rightApplied: false,
   }));
+}
+
+function cloneChunks(chunks: LiveMergeChunk[]): LiveMergeChunk[] {
+  return chunks.map((c) => ({ ...c }));
 }
 
 function getLinesSlice(text: string, start: number, end: number): string[] {
@@ -108,9 +124,11 @@ export function MergeWorkspace({
   outputLineEnding,
   initialChunks,
   invokedFromCli,
+  highlightPolicy,
   theme,
   syncScroll,
   wordWrap,
+  onHighlightPolicyChange,
   onToggleSyncScroll,
   onToggleWordWrap,
   onToggleTheme,
@@ -131,6 +149,21 @@ export function MergeWorkspace({
   const [redrawTick, setRedrawTick] = useState(0);
   const [confirmUnresolved, setConfirmUnresolved] = useState(false);
 
+  // Unified Undo / Redo history tracking BOTH center text and chunk resolution state
+  const undoStackRef = useRef<MergeSnapshot[]>([]);
+  const redoStackRef = useRef<MergeSnapshot[]>([]);
+  const typingBurstOpenRef = useRef(false);
+  const typingBurstTimerRef = useRef<number>(0);
+  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 });
+
+  // Latest state refs so callbacks and shortcuts never read stale closures
+  const latestContentRef = useRef(resultContent);
+  const latestChunksRef = useRef(chunks);
+  const latestActiveIdRef = useRef(activeChunkId);
+  latestContentRef.current = resultContent;
+  latestChunksRef.current = chunks;
+  latestActiveIdRef.current = activeChunkId;
+
   const rafRef = useRef<number | null>(null);
   const internalChunkEditRef = useRef(false);
   const userScrollOwnerRef = useRef<{
@@ -146,11 +179,43 @@ export function MergeWorkspace({
   });
   const emptyExpandedSet = useMemo(() => new Set<string>(), []);
 
+  const syncHistoryCounts = useCallback(() => {
+    setHistoryCounts({
+      undo: undoStackRef.current.length,
+      redo: redoStackRef.current.length,
+    });
+  }, []);
+
+  const closeTypingBurst = useCallback(() => {
+    typingBurstOpenRef.current = false;
+    window.clearTimeout(typingBurstTimerRef.current);
+  }, []);
+
+  const pushUndoSnapshot = useCallback(() => {
+    closeTypingBurst();
+    const snap: MergeSnapshot = {
+      content: latestContentRef.current,
+      chunks: cloneChunks(latestChunksRef.current),
+      activeChunkId: latestActiveIdRef.current,
+    };
+    undoStackRef.current.push(snap);
+    if (undoStackRef.current.length > MAX_HISTORY) {
+      undoStackRef.current.shift();
+    }
+    redoStackRef.current = [];
+    syncHistoryCounts();
+  }, [closeTypingBurst, syncHistoryCounts]);
+
   // Re-initialize when a new merge session loads
   useEffect(() => {
     setResultContent(baseContent);
     const live = toLiveChunks(initialChunks);
     setChunks(live);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    typingBurstOpenRef.current = false;
+    setHistoryCounts({ undo: 0, redo: 0 });
+
     const firstConflict = live.find((c) => c.kind === "conflict") ?? live[0] ?? null;
     setActiveChunkId(firstConflict ? firstConflict.id : null);
 
@@ -170,6 +235,43 @@ export function MergeWorkspace({
     }
   }, [baseContent, initialChunks]);
 
+  // Recompute inline spans when user switches Highlight Policy (chars / words / lines / none)
+  // without discarding any already-resolved chunks or manual center edits!
+  const handleHighlightPolicyChange = useCallback(
+    async (nextPolicy: HighlightPolicy) => {
+      onHighlightPolicyChange(nextPolicy);
+      if (nextPolicy !== "chars" && nextPolicy !== "words") return;
+      try {
+        const res = await computeMerge(
+          localFile.content,
+          baseContent,
+          remoteFile.content,
+          {
+            ignorePolicy: "none",
+            highlightPolicy: nextPolicy,
+            algorithm: "myers",
+          }
+        );
+        const byId = new Map(res.chunks.map((c) => [c.id, c]));
+        const updated = latestChunksRef.current.map((c) => {
+          const fresh = byId.get(c.id);
+          if (!fresh) return c;
+          return {
+            ...c,
+            leftInline: fresh.leftInline,
+            baseInline: fresh.baseInline,
+            rightInline: fresh.rightInline,
+          };
+        });
+        latestChunksRef.current = updated;
+        setChunks(updated);
+      } catch {
+        // Ignore transient recompute errors
+      }
+    },
+    [localFile.content, baseContent, remoteFile.content, onHighlightPolicyChange]
+  );
+
   const scheduleRedraw = useCallback(() => {
     if (rafRef.current !== null) return;
     rafRef.current = requestAnimationFrame(() => {
@@ -180,13 +282,72 @@ export function MergeWorkspace({
 
   useEffect(() => {
     scheduleRedraw();
-  }, [chunks, activeChunkId, wordWrap, resultContent, scheduleRedraw]);
+  }, [chunks, activeChunkId, wordWrap, resultContent, highlightPolicy, scheduleRedraw]);
 
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      window.clearTimeout(typingBurstTimerRef.current);
     };
   }, []);
+
+  // Unified Undo: atomically restores text + chunk resolution state + connector ribbons
+  const handleUndo = useCallback(() => {
+    closeTypingBurst();
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+
+    redoStackRef.current.push({
+      content: latestContentRef.current,
+      chunks: cloneChunks(latestChunksRef.current),
+      activeChunkId: latestActiveIdRef.current,
+    });
+
+    const restoredChunks = cloneChunks(prev.chunks);
+    latestContentRef.current = prev.content;
+    latestChunksRef.current = restoredChunks;
+    latestActiveIdRef.current = prev.activeChunkId;
+
+    internalChunkEditRef.current = true;
+    setResultContent(prev.content);
+    setChunks(restoredChunks);
+    setActiveChunkId(prev.activeChunkId);
+    syncHistoryCounts();
+
+    requestAnimationFrame(() => {
+      internalChunkEditRef.current = false;
+      scheduleRedraw();
+    });
+  }, [closeTypingBurst, syncHistoryCounts, scheduleRedraw]);
+
+  // Unified Redo: atomically re-applies text + chunk resolution state
+  const handleRedo = useCallback(() => {
+    closeTypingBurst();
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+
+    undoStackRef.current.push({
+      content: latestContentRef.current,
+      chunks: cloneChunks(latestChunksRef.current),
+      activeChunkId: latestActiveIdRef.current,
+    });
+
+    const restoredChunks = cloneChunks(next.chunks);
+    latestContentRef.current = next.content;
+    latestChunksRef.current = restoredChunks;
+    latestActiveIdRef.current = next.activeChunkId;
+
+    internalChunkEditRef.current = true;
+    setResultContent(next.content);
+    setChunks(restoredChunks);
+    setActiveChunkId(next.activeChunkId);
+    syncHistoryCounts();
+
+    requestAnimationFrame(() => {
+      internalChunkEditRef.current = false;
+      scheduleRedraw();
+    });
+  }, [closeTypingBurst, syncHistoryCounts, scheduleRedraw]);
 
   // Lazy load syntax grammar from outputPath or localFile
   const langMeta = useMemo(
@@ -218,7 +379,7 @@ export function MergeWorkspace({
     [unresolvedChunks]
   );
 
-  // Build CodeMirror diff decorations for each of the 3 panes
+  // Build CodeMirror diff decorations (including char/word inline highlights!) for all 3 panes
   const localHunks = useMemo<DiffHunk[]>(
     () =>
       chunks
@@ -230,7 +391,7 @@ export function MergeWorkspace({
           leftEnd: c.leftEnd,
           rightStart: c.resultStart,
           rightEnd: c.resultEnd,
-          leftInline: [],
+          leftInline: c.leftInline ?? [],
           rightInline: [],
         })),
     [chunks]
@@ -238,16 +399,28 @@ export function MergeWorkspace({
 
   const centerHunks = useMemo<DiffHunk[]>(
     () =>
-      unresolvedChunks.map((c) => ({
-        id: c.id,
-        kind: chunkKindToHunkKind(c, "center"),
-        leftStart: c.resultStart,
-        leftEnd: c.resultEnd,
-        rightStart: c.resultStart,
-        rightEnd: c.resultEnd,
-        leftInline: [],
-        rightInline: [],
-      })),
+      unresolvedChunks.map((c) => {
+        const lineShift = c.resultStart - c.baseStart;
+        // Only apply base inline spans before either side overwrites the center text
+        const shiftedBaseInline =
+          !c.leftApplied && !c.rightApplied
+            ? (c.baseInline ?? []).map((sp) => ({
+                line: sp.line + lineShift,
+                fromCol: sp.fromCol,
+                toCol: sp.toCol,
+              }))
+            : [];
+        return {
+          id: c.id,
+          kind: chunkKindToHunkKind(c, "center"),
+          leftStart: c.resultStart,
+          leftEnd: c.resultEnd,
+          rightStart: c.resultStart,
+          rightEnd: c.resultEnd,
+          leftInline: shiftedBaseInline,
+          rightInline: [],
+        };
+      }),
     [unresolvedChunks]
   );
 
@@ -263,7 +436,7 @@ export function MergeWorkspace({
           rightStart: c.rightStart,
           rightEnd: c.rightEnd,
           leftInline: [],
-          rightInline: [],
+          rightInline: c.rightInline ?? [],
         })),
     [chunks]
   );
@@ -301,25 +474,56 @@ export function MergeWorkspace({
     [unresolvedChunks, activeChunkId, jumpToChunk]
   );
 
+  // Global keyboard shortcuts (F7/Shift+F7 + window-level Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "F7" && !e.shiftKey) {
         e.preventDefault();
         navigateUnresolved(1);
-      } else if (e.key === "F7" && e.shiftKey) {
+        return;
+      }
+      if (e.key === "F7" && e.shiftKey) {
         e.preventDefault();
         navigateUnresolved(-1);
-      } else if (e.altKey && e.key === "ArrowDown") {
+        return;
+      }
+      if (e.altKey && e.key === "ArrowDown") {
         e.preventDefault();
         navigateUnresolved(1);
-      } else if (e.altKey && e.key === "ArrowUp") {
+        return;
+      }
+      if (e.altKey && e.key === "ArrowUp") {
         e.preventDefault();
         navigateUnresolved(-1);
+        return;
+      }
+
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+
+      // Ignore native inputs (e.g., CodeMirror search box)
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((lower === "z" && e.shiftKey) || lower === "y") {
+        e.preventDefault();
+        handleRedo();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigateUnresolved]);
+  }, [navigateUnresolved, handleUndo, handleRedo]);
 
   const markUserScrollOwner = useCallback((pane: "left" | "center" | "right") => {
     userScrollOwnerRef.current = { pane, until: performance.now() + 650 };
@@ -354,7 +558,6 @@ export function MergeWorkspace({
         return;
       }
 
-      // Compute fractional line at the vertical center of source viewport
       const srcCenterY = srcDom.scrollTop + srcDom.clientHeight * 0.5;
       const srcBlock = srcView.lineBlockAtHeight(Math.max(0, srcCenterY));
       const srcLineObj = srcView.state.doc.lineAt(srcBlock.from);
@@ -432,6 +635,35 @@ export function MergeWorkspace({
     [syncScroll, chunks, scheduleRedraw]
   );
 
+  // Manual edits in Center Result pane: push coalesced snapshot before first keystroke of a burst
+  const handleCenterTextChange = useCallback(
+    (nextContent: string) => {
+      if (!internalChunkEditRef.current && nextContent !== latestContentRef.current) {
+        if (!typingBurstOpenRef.current) {
+          const snap: MergeSnapshot = {
+            content: latestContentRef.current,
+            chunks: cloneChunks(latestChunksRef.current),
+            activeChunkId: latestActiveIdRef.current,
+          };
+          undoStackRef.current.push(snap);
+          if (undoStackRef.current.length > MAX_HISTORY) {
+            undoStackRef.current.shift();
+          }
+          redoStackRef.current = [];
+          typingBurstOpenRef.current = true;
+          syncHistoryCounts();
+        }
+        window.clearTimeout(typingBurstTimerRef.current);
+        typingBurstTimerRef.current = window.setTimeout(() => {
+          typingBurstOpenRef.current = false;
+        }, 450);
+      }
+      latestContentRef.current = nextContent;
+      setResultContent(nextContent);
+    },
+    [syncHistoryCounts]
+  );
+
   // Track manual line additions/deletions inside Center Result pane
   const handleCenterLineDelta = useCallback(
     ({ fromLine, toLine, lineDelta }: { fromLine: number; toLine: number; lineDelta: number }) => {
@@ -464,6 +696,8 @@ export function MergeWorkspace({
       const centerView = centerPaneRef.current?.getView();
       if (!centerView) return;
 
+      pushUndoSnapshot();
+
       const sourceLines =
         side === "left"
           ? getLinesSlice(localFile.content, targetChunk.leftStart, targetChunk.leftEnd)
@@ -487,69 +721,89 @@ export function MergeWorkspace({
       internalChunkEditRef.current = true;
       centerPaneRef.current?.applyChanges(changeSpec);
       internalChunkEditRef.current = false;
+      latestContentRef.current = centerView.state.doc.toString();
 
       const oldSpan = replaceEnd - replaceStart;
       const delta = sourceLines.length - oldSpan;
 
-      setChunks((prev) =>
-        prev.map((c) => {
-          if (c.id === targetChunk.id) {
-            const newEnd = otherAlreadyApplied
-              ? c.resultEnd + sourceLines.length
-              : c.resultStart + sourceLines.length;
-            const markBoth = c.kind === "both_same";
-            return {
-              ...c,
-              resultEnd: newEnd,
-              leftResolved: side === "left" || markBoth ? true : c.leftResolved,
-              rightResolved: side === "right" || markBoth ? true : c.rightResolved,
-              leftApplied: side === "left" ? true : c.leftApplied,
-              rightApplied: side === "right" ? true : c.rightApplied,
-            };
-          }
-          if (c.id > targetChunk.id) {
-            return {
-              ...c,
-              resultStart: Math.max(0, c.resultStart + delta),
-              resultEnd: Math.max(0, c.resultEnd + delta),
-            };
-          }
-          return c;
-        })
-      );
-    },
-    [localFile.content, remoteFile.content]
-  );
-
-  // Ignore Left or Right change (×)
-  const handleIgnoreSide = useCallback(
-    (side: "left" | "right", targetChunk: LiveMergeChunk) => {
-      setChunks((prev) =>
-        prev.map((c) => {
-          if (c.id !== targetChunk.id) return c;
+      const nextChunks = latestChunksRef.current.map((c) => {
+        if (c.id === targetChunk.id) {
+          const newEnd = otherAlreadyApplied
+            ? c.resultEnd + sourceLines.length
+            : c.resultStart + sourceLines.length;
           const markBoth = c.kind === "both_same";
           return {
             ...c,
+            resultEnd: newEnd,
             leftResolved: side === "left" || markBoth ? true : c.leftResolved,
             rightResolved: side === "right" || markBoth ? true : c.rightResolved,
+            leftApplied: side === "left" ? true : c.leftApplied,
+            rightApplied: side === "right" ? true : c.rightApplied,
           };
-        })
-      );
+        }
+        if (c.id > targetChunk.id) {
+          return {
+            ...c,
+            resultStart: Math.max(0, c.resultStart + delta),
+            resultEnd: Math.max(0, c.resultEnd + delta),
+          };
+        }
+        return c;
+      });
+      latestChunksRef.current = nextChunks;
+      setChunks(nextChunks);
+
+      // Reveal newly expanded chunk bottom if it grew past the viewport, then force fresh ribbon redraw
+      const updatedTarget = nextChunks.find((c) => c.id === targetChunk.id);
+      if (updatedTarget) {
+        programmaticScrollRef.current.center = {
+          top: -1,
+          until: performance.now() + 240,
+        };
+        centerPaneRef.current?.ensureRangeVisible(
+          updatedTarget.resultStart,
+          updatedTarget.resultEnd
+        );
+      }
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => scheduleRedraw());
+      });
     },
-    []
+    [localFile.content, remoteFile.content, pushUndoSnapshot, scheduleRedraw]
   );
 
-  // IDEA Magic Wand: Resolve all non-conflicting changes in one atomic transaction
+  // Ignore Left or Right change (×) — now 100% Undoable & Redoable!
+  const handleIgnoreSide = useCallback(
+    (side: "left" | "right", targetChunk: LiveMergeChunk) => {
+      pushUndoSnapshot();
+      const nextChunks = latestChunksRef.current.map((c) => {
+        if (c.id !== targetChunk.id) return c;
+        const markBoth = c.kind === "both_same";
+        return {
+          ...c,
+          leftResolved: side === "left" || markBoth ? true : c.leftResolved,
+          rightResolved: side === "right" || markBoth ? true : c.rightResolved,
+        };
+      });
+      latestChunksRef.current = nextChunks;
+      setChunks(nextChunks);
+    },
+    [pushUndoSnapshot]
+  );
+
+  // IDEA Magic Wand: Resolve all non-conflicting changes in one atomic undoable step
   const handleResolveSimpleConflicts = useCallback(() => {
     const centerView = centerPaneRef.current?.getView();
     if (!centerView) return;
 
-    const toResolve = chunks.filter(
+    const curChunks = latestChunksRef.current;
+    const toResolve = curChunks.filter(
       (c) => c.kind !== "conflict" && (!c.leftResolved || !c.rightResolved)
     );
     if (toResolve.length === 0) return;
 
-    // Apply edits from bottom to top so earlier line numbers stay exact inside one transaction
+    pushUndoSnapshot();
+
     const sortedDesc = [...toResolve].sort((a, b) => b.resultStart - a.resultStart);
     const changeSpecs = sortedDesc.map((c) => {
       const replacement =
@@ -567,10 +821,10 @@ export function MergeWorkspace({
     internalChunkEditRef.current = true;
     centerPaneRef.current?.applyChanges(changeSpecs);
     internalChunkEditRef.current = false;
+    latestContentRef.current = centerView.state.doc.toString();
 
-    // Update all chunk ranges forward with cumulative line delta
     let cumulativeDelta = 0;
-    const nextChunks: LiveMergeChunk[] = chunks.map((c) => {
+    const nextChunks: LiveMergeChunk[] = curChunks.map((c) => {
       const shiftedStart = Math.max(0, c.resultStart + cumulativeDelta);
       const shiftedEnd = Math.max(shiftedStart, c.resultEnd + cumulativeDelta);
 
@@ -599,6 +853,7 @@ export function MergeWorkspace({
       };
     });
 
+    latestChunksRef.current = nextChunks;
     setChunks(nextChunks);
 
     const nextConflict = nextChunks.find(
@@ -607,7 +862,7 @@ export function MergeWorkspace({
     if (nextConflict) {
       requestAnimationFrame(() => jumpToChunk(nextConflict));
     }
-  }, [chunks, localFile.content, remoteFile.content, jumpToChunk]);
+  }, [localFile.content, remoteFile.content, jumpToChunk, pushUndoSnapshot]);
 
   const handleApplyClick = useCallback(() => {
     if (unresolvedConflicts.length > 0) {
@@ -711,6 +966,20 @@ export function MergeWorkspace({
             <Wand2 size={14} />
             Resolve Non-Conflicting ({simpleResolvableCount})
           </button>
+
+          <select
+            className="tb-select"
+            title="Highlighting level"
+            value={highlightPolicy}
+            onChange={(e) =>
+              void handleHighlightPolicyChange(e.target.value as HighlightPolicy)
+            }
+          >
+            <option value="chars">Highlight chars (IDEA)</option>
+            <option value="words">Highlight words</option>
+            <option value="lines">Highlight lines</option>
+            <option value="none">Do not highlight</option>
+          </select>
         </div>
 
         <div className="toolbar-group">
@@ -829,16 +1098,18 @@ export function MergeWorkspace({
             <button
               type="button"
               className="mini-btn"
-              title="Undo Result (Cmd/Ctrl+Z)"
-              onClick={() => centerPaneRef.current?.triggerUndo()}
+              title="Undo Merge Action (Cmd/Ctrl+Z)"
+              disabled={historyCounts.undo === 0}
+              onClick={handleUndo}
             >
               <Undo2 size={12} />
             </button>
             <button
               type="button"
               className="mini-btn"
-              title="Redo Result (Cmd/Ctrl+Shift+Z)"
-              onClick={() => centerPaneRef.current?.triggerRedo()}
+              title="Redo Merge Action (Cmd/Ctrl+Shift+Z)"
+              disabled={historyCounts.redo === 0}
+              onClick={handleRedo}
             >
               <Redo2 size={12} />
             </button>
@@ -888,7 +1159,7 @@ export function MergeWorkspace({
           hunks={localHunks}
           equalBlocks={[]}
           activeHunkId={activeChunkId}
-          highlightPolicy="lines"
+          highlightPolicy={highlightPolicy}
           collapseUnchanged={false}
           expandedBlocks={emptyExpandedSet}
           onExpandBlock={() => {}}
@@ -922,16 +1193,18 @@ export function MergeWorkspace({
           hunks={centerHunks}
           equalBlocks={[]}
           activeHunkId={activeChunkId}
-          highlightPolicy="lines"
+          highlightPolicy={highlightPolicy}
           collapseUnchanged={false}
           expandedBlocks={emptyExpandedSet}
           onExpandBlock={() => {}}
-          onChange={setResultContent}
+          onChange={handleCenterTextChange}
           onUserLineDelta={handleCenterLineDelta}
           onScroll={() => syncFromPane("center")}
           onLayoutChange={scheduleRedraw}
           onUserInteract={() => markUserScrollOwner("center")}
           onSaveShortcut={handleApplyClick}
+          onUndoShortcut={handleUndo}
+          onRedoShortcut={handleRedo}
         />
 
         <MergeConnectorGutter
@@ -957,7 +1230,7 @@ export function MergeWorkspace({
           hunks={remoteHunks}
           equalBlocks={[]}
           activeHunkId={activeChunkId}
-          highlightPolicy="lines"
+          highlightPolicy={highlightPolicy}
           collapseUnchanged={false}
           expandedBlocks={emptyExpandedSet}
           onExpandBlock={() => {}}
