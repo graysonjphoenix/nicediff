@@ -61,6 +61,7 @@ export function DiffConnectorGutter({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const geomsRef = useRef<GutterHunkGeometry[]>([]);
   const [themeTick, setThemeTick] = useState(0);
+  const [resizeTick, setResizeTick] = useState(0);
 
   useEffect(() => {
     const obs = new MutationObserver(() => setThemeTick((t) => t + 1));
@@ -69,6 +70,14 @@ export function DiffConnectorGutter({
       attributeFilter: ["data-theme"],
     });
     return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setResizeTick((t) => t + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
@@ -110,6 +119,7 @@ export function DiffConnectorGutter({
       canvas.width = targetW;
       canvas.height = targetH;
     }
+    canvas.style.height = `${height}px`;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -151,7 +161,7 @@ export function DiffConnectorGutter({
       ctx.lineWidth = isActive ? 1.6 : 1;
       ctx.stroke();
     }
-  }, [hunks, activeHunkId, leftPaneRef, rightPaneRef, redrawTick, themeTick]);
+  }, [hunks, activeHunkId, leftPaneRef, rightPaneRef, redrawTick, themeTick, resizeTick]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

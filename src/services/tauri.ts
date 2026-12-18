@@ -1,11 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  CommitDetails,
+  CommitFileDiff,
   DiffOptions,
   DiffResult,
   FilePayload,
   LaunchContext,
   MergeResult,
+  SelectionHistoryRequest,
+  SelectionHistoryResult,
 } from "../types/diff";
 
 export function isTauriRuntime(): boolean {
@@ -31,6 +35,9 @@ export async function getLaunchContext(): Promise<LaunchContext> {
       rightDisplayPath: null,
       leftRevealPath: null,
       rightRevealPath: null,
+      repoRoot: null,
+      leftGitRef: null,
+      rightGitRef: null,
       invokedFromCli: false,
     };
   }
@@ -97,6 +104,291 @@ export async function exitApp(code: number, applied: boolean): Promise<void> {
 export async function revealInFolder(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("reveal_in_folder", { path });
+}
+
+export async function getSelectionHistory(
+  request: SelectionHistoryRequest
+): Promise<SelectionHistoryResult> {
+  if (!isTauriRuntime()) {
+    return buildBrowserDemoSelectionHistory(request);
+  }
+  return invoke<SelectionHistoryResult>("get_selection_history", { request });
+}
+
+export async function getCommitDetails(
+  repoRoot: string,
+  commitHash: string
+): Promise<CommitDetails> {
+  if (!isTauriRuntime()) {
+    return buildBrowserDemoCommitDetails(commitHash);
+  }
+  return invoke<CommitDetails>("get_commit_details", { repoRoot, commitHash });
+}
+
+export async function getCommitFileDiff(
+  repoRoot: string,
+  commitHash: string,
+  path: string,
+  oldPath: string | null,
+  status: string
+): Promise<CommitFileDiff> {
+  if (!isTauriRuntime()) {
+    return buildBrowserDemoCommitFileDiff(path, oldPath, status);
+  }
+  return invoke<CommitFileDiff>("get_commit_file_diff", {
+    repoRoot,
+    commitHash,
+    path,
+    oldPath,
+    status,
+  });
+}
+
+function buildBrowserDemoSelectionHistory(
+  request: SelectionHistoryRequest
+): SelectionHistoryResult {
+  return {
+    repoRoot: "/workspace/nicediff-demo",
+    relPath: request.relPath || "src/core/task_runner.ts",
+    gitRef: request.gitRef || "feature/sync-engine",
+    startLine: request.startLine,
+    endLine: request.endLine,
+    hasMore: false,
+    entries: [
+      {
+        hash: "b7298edd4a9c210e5f83a11c7d42e09b1a5f6c31",
+        shortHash: "b7298ed",
+        author: "Grayson",
+        dateIso: "2026-12-18 09:20",
+        relativeDate: "2 hours ago",
+        subject: "feat(sync): switch scheduler to exponential backoff and chars highlight",
+        body: "Improves cluster health polling stability under transient network spikes.",
+        oldSnippet: [
+          "export function createSyncConfig(): SyncTaskConfig {",
+          "  return {",
+          '    name: "同步节点监控状态",',
+          "    retryIntervalMs: 3000,",
+          "    maxRetries: 3,",
+          '    highlightMode: "words",',
+          "  };",
+          "}",
+        ].join("\n"),
+        newSnippet: [
+          "export function createSyncConfig(): SyncTaskConfig {",
+          "  return {",
+          '    name: "同步集群健康状态",',
+          "    backoffIntervalMs: 5000,",
+          "    maxRetries: 5,",
+          '    highlightMode: "chars",',
+          "  };",
+          "}",
+        ].join("\n"),
+        rawPatch: [
+          "diff --git a/src/core/task_runner.ts b/src/core/task_runner.ts",
+          "--- a/src/core/task_runner.ts",
+          "+++ b/src/core/task_runner.ts",
+          "@@ -11,8 +11,8 @@",
+          " export function createSyncConfig(): SyncTaskConfig {",
+          "   return {",
+          '-    name: "同步节点监控状态",',
+          "-    retryIntervalMs: 3000,",
+          "-    maxRetries: 3,",
+          '-    highlightMode: "words",',
+          '+    name: "同步集群健康状态",',
+          "+    backoffIntervalMs: 5000,",
+          "+    maxRetries: 5,",
+          '+    highlightMode: "chars",',
+          "   };",
+          " }",
+        ].join("\n"),
+      },
+      {
+        hash: "c2881d6290ab4f71e32d18a9c0f4421b8e73a109",
+        shortHash: "c2881d6",
+        author: "Alice",
+        dateIso: "2026-12-12 16:45",
+        relativeDate: "6 days ago",
+        subject: "refactor(sync): extract SyncTaskConfig factory helper",
+        body: "",
+        oldSnippet: [
+          "export function createSyncConfig(): SyncTaskConfig {",
+          "  return {",
+          '    name: "node-sync",',
+          "    retryIntervalMs: 1000,",
+          "    maxRetries: 3,",
+          '    highlightMode: "words",',
+          "  };",
+          "}",
+        ].join("\n"),
+        newSnippet: [
+          "export function createSyncConfig(): SyncTaskConfig {",
+          "  return {",
+          '    name: "同步节点监控状态",',
+          "    retryIntervalMs: 3000,",
+          "    maxRetries: 3,",
+          '    highlightMode: "words",',
+          "  };",
+          "}",
+        ].join("\n"),
+        rawPatch: [
+          "@@ -11,8 +11,8 @@",
+          " export function createSyncConfig(): SyncTaskConfig {",
+          "   return {",
+          '-    name: "node-sync",',
+          "-    retryIntervalMs: 1000,",
+          '+    name: "同步节点监控状态",',
+          "+    retryIntervalMs: 3000,",
+          "     maxRetries: 3,",
+          '     highlightMode: "words",',
+          "   };",
+          " }",
+        ].join("\n"),
+      },
+      {
+        hash: "9a4f0218bc117e55d0934f6712a88c5e3109fe24",
+        shortHash: "9a4f021",
+        author: "Grayson",
+        dateIso: "2026-12-01 11:10",
+        relativeDate: "17 days ago",
+        subject: "feat: initial DiffTaskRunner and scheduler wiring",
+        body: "",
+        oldSnippet: "",
+        newSnippet: [
+          "export function createSyncConfig(): SyncTaskConfig {",
+          "  return {",
+          '    name: "node-sync",',
+          "    retryIntervalMs: 1000,",
+          "    maxRetries: 3,",
+          '    highlightMode: "words",',
+          "  };",
+          "}",
+        ].join("\n"),
+        rawPatch: [
+          "@@ -0,0 +11,8 @@",
+          "+export function createSyncConfig(): SyncTaskConfig {",
+          "+  return {",
+          '+    name: "node-sync",',
+          "+    retryIntervalMs: 1000,",
+          "+    maxRetries: 3,",
+          '+    highlightMode: "words",',
+          "+  };",
+          "+}",
+        ].join("\n"),
+      },
+    ],
+  };
+}
+
+function buildBrowserDemoCommitDetails(commitHash: string): CommitDetails {
+  return {
+    hash: commitHash,
+    shortHash: commitHash.slice(0, 7),
+    author: "Grayson",
+    authorEmail: "grayson@nicediff.dev",
+    dateIso: "2026-12-18 09:20",
+    relativeDate: "2 hours ago",
+    subject: "feat(sync): switch scheduler to exponential backoff and chars highlight",
+    body: "Improves cluster health polling stability under transient network spikes.",
+    parents: ["c2881d6290ab4f71e32d18a9c0f4421b8e73a109"],
+    files: [
+      {
+        status: "M",
+        path: "src/core/task_runner.ts",
+        oldPath: null,
+        additions: 14,
+        deletions: 9,
+        isBinary: false,
+      },
+      {
+        status: "A",
+        path: "src/core/backoff_policy.ts",
+        oldPath: null,
+        additions: 24,
+        deletions: 0,
+        isBinary: false,
+      },
+      {
+        status: "D",
+        path: "src/core/legacy_cleanup.ts",
+        oldPath: null,
+        additions: 0,
+        deletions: 18,
+        isBinary: false,
+      },
+    ],
+  };
+}
+
+function buildBrowserDemoCommitFileDiff(
+  path: string,
+  oldPath: string | null,
+  status: string
+): CommitFileDiff {
+  const oldContent = [
+    'import { Scheduler, TaskOptions } from "./scheduler";',
+    'import { MetricsCollector } from "./metrics";',
+    "",
+    "export interface SyncTaskConfig {",
+    "  name: string;",
+    "  retryIntervalMs: number;",
+    "  maxRetries: number;",
+    '  highlightMode: "words" | "chars";',
+    "}",
+    "",
+    "export function createSyncConfig(): SyncTaskConfig {",
+    "  return {",
+    '    name: "同步节点监控状态",',
+    "    retryIntervalMs: 3000,",
+    "    maxRetries: 3,",
+    '    highlightMode: "words",',
+    "  };",
+    "}",
+    "",
+    "export class DiffTaskRunner {",
+    "  constructor(config: SyncTaskConfig) {",
+    '    this.scheduler = new Scheduler("myers", config.retryIntervalMs);',
+    "    this.metrics = new MetricsCollector(config.name);",
+    "  }",
+    "}",
+  ].join("\n");
+
+  const newContent = [
+    'import { Scheduler, TaskOptions } from "./scheduler";',
+    'import { MetricsCollector } from "./metrics";',
+    "",
+    "export interface SyncTaskConfig {",
+    "  name: string;",
+    "  backoffIntervalMs: number;",
+    "  maxRetries: number;",
+    '  highlightMode: "chars" | "lines";',
+    "}",
+    "",
+    "export function createSyncConfig(): SyncTaskConfig {",
+    "  return {",
+    '    name: "同步集群健康状态",',
+    "    backoffIntervalMs: 5000,",
+    "    maxRetries: 5,",
+    '    highlightMode: "chars",',
+    "  };",
+    "}",
+    "",
+    "export class DiffTaskRunner {",
+    "  constructor(config: SyncTaskConfig) {",
+    '    this.scheduler = new Scheduler("patience", config.backoffIntervalMs);',
+    "    this.metrics = new MetricsCollector(config.name);",
+    "  }",
+    "}",
+  ].join("\n");
+
+  return {
+    path,
+    oldPath,
+    status,
+    oldContent: status === "A" ? "" : oldContent,
+    newContent: status === "D" ? "" : newContent,
+    rawPatch: `--- a/${path}\n+++ b/${path}\n@@ -5,14 +5,14 @@\n-  retryIntervalMs: number;\n+  backoffIntervalMs: number;`,
+    isBinary: false,
+  };
 }
 
 export async function getExecutablePath(): Promise<string> {

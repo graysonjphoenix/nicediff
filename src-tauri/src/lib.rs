@@ -7,6 +7,10 @@ use cli::{parse_launch_context, LaunchContext, LaunchMode};
 use diff::three_way::{compute_three_way_merge, MergeResult};
 use diff::two_way::{compute_two_way_diff, DiffOptions, DiffResult};
 use fs_ops::{read_file_payload, reveal_in_file_manager, write_file_content, FilePayload};
+use git_ctx::{
+    query_commit_details, query_commit_file_diff, query_selection_history, CommitDetails,
+    CommitFileDiff, SelectionHistoryRequest, SelectionHistoryResult,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, RunEvent, State};
@@ -58,6 +62,29 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_selection_history(
+    request: SelectionHistoryRequest,
+) -> Result<SelectionHistoryResult, String> {
+    query_selection_history(request)
+}
+
+#[tauri::command]
+fn get_commit_details(repo_root: String, commit_hash: String) -> Result<CommitDetails, String> {
+    query_commit_details(repo_root, commit_hash)
+}
+
+#[tauri::command]
+fn get_commit_file_diff(
+    repo_root: String,
+    commit_hash: String,
+    path: String,
+    old_path: Option<String>,
+    status: String,
+) -> Result<CommitFileDiff, String> {
+    query_commit_file_diff(repo_root, commit_hash, path, old_path, status)
+}
+
+#[tauri::command]
 fn get_executable_path() -> String {
     std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
@@ -92,6 +119,9 @@ pub fn run() {
             compute_merge,
             exit_app,
             reveal_in_folder,
+            get_selection_history,
+            get_commit_details,
+            get_commit_file_diff,
             get_executable_path
         ])
         .build(tauri::generate_context!())

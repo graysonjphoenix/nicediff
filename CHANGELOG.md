@@ -5,6 +5,18 @@ All notable changes to **Nice Diff** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-18
+
+### Added
+- **Show History for Selection (IDEA-Style Modal)**: Right-click any selected lines (or press `Cmd/Ctrl + Shift + H`) in any 2-Way Diff or 3-Way Merge pane to trace their exact Git commit history (`git log -L`) against that pane's Git ref (`HEAD`, `<branch>`, or `MERGE_HEAD`). Features a top commit table (`↑`/`↓` keyboard navigation & `Load More` pagination), sticky line numbers, synchronized vertical & horizontal Side-by-Side char-level diff, and Unified patch preview.
+- **Full Commit Inspector**: Toggle **Full Commit** (or double-click any commit row) inside the history modal to inspect every affected file in that commit (`A` / `M` / `D` / `R` status badges, `+add -del` diff stats, current-file indicator) with full-file synchronized Side-by-Side / Unified diff and `↑` / `↓` change navigation.
+- **Bundled JetBrains Mono & Editor Typography Popover**: Ships official **JetBrains Mono** (`Regular` / `Medium` / `Bold`, SIL OFL 1.1) out of the box, paired with a toolbar typography popover (`T`) supporting preset fonts, custom locally installed system fonts (e.g. `Berkeley Mono`, `Maple Mono`), font size (`10px–22px`), and programming ligatures (`=> != ===`) with automatic preference persistence and live ribbon re-alignment.
+- **Updated Feature Showcase & Retina Screenshots**: Refreshed English and Chinese READMEs with 5 Retina 2x screenshots covering 2-Way Diff, 3-Way Merge, Show History for Selection, Full Commit Inspector, and IntelliJ Light theme.
+
+### Fixed
+- **Canvas Connector Resize Alignment**: Added `ResizeObserver` and exact pixel canvas height binding to `DiffConnectorGutter` and `MergeConnectorGutter` so curved Bezier ribbons never stretch or shift vertically during initial flex layout or window resize.
+- **History Modal Scrollbars**: Replaced per-row horizontal overflow cells with dedicated left/right synchronized scroll panes, eliminating stacked per-line scrollbars.
+
 ## [0.1.3] - 2026-12-17
 
 ### Added

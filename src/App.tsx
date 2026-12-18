@@ -19,12 +19,21 @@ import type {
   ThemeMode,
   ViewMode,
 } from "./types/diff";
-import { loadUserPrefs, saveUserPrefs } from "./utils/prefs";
+import {
+  buildCodeFontStack,
+  loadUserPrefs,
+  saveUserPrefs,
+  type FontSettings,
+} from "./utils/prefs";
 import { Toolbar } from "./components/Toolbar";
 import { DiffWorkspace } from "./components/DiffWorkspace";
 import { MergeWorkspace } from "./components/MergeWorkspace";
 import { EmptyWelcome } from "./components/EmptyWelcome";
 import { GitSetupModal } from "./components/GitSetupModal";
+import {
+  SelectionHistoryModal,
+  type SelectionHistoryModalProps,
+} from "./components/SelectionHistoryModal";
 
 const EMPTY_DIFF: DiffResult = {
   hunks: [],
@@ -246,7 +255,15 @@ export function App() {
     initialPrefs.collapseUnchanged
   );
   const [wordWrap, setWordWrap] = useState(initialPrefs.wordWrap);
+  const [fontSettings, setFontSettings] = useState<FontSettings>({
+    fontFamily: initialPrefs.fontFamily,
+    fontSize: initialPrefs.fontSize,
+    fontLigatures: initialPrefs.fontLigatures,
+  });
   const [showGitModal, setShowGitModal] = useState(false);
+  const [historyReq, setHistoryReq] = useState<
+    SelectionHistoryModalProps["request"] | null
+  >(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [options, setOptions] = useState<DiffOptions>({
@@ -266,6 +283,9 @@ export function App() {
       syncScroll,
       collapseUnchanged,
       wordWrap,
+      fontFamily: fontSettings.fontFamily,
+      fontSize: fontSettings.fontSize,
+      fontLigatures: fontSettings.fontLigatures,
     });
   }, [
     theme,
@@ -276,7 +296,23 @@ export function App() {
     syncScroll,
     collapseUnchanged,
     wordWrap,
+    fontSettings,
   ]);
+
+  // Apply editor typography CSS variables and notify CodeMirror panes to re-measure
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--code-font-family",
+      buildCodeFontStack(fontSettings.fontFamily)
+    );
+    root.style.setProperty("--code-font-size", `${fontSettings.fontSize}px`);
+    root.style.setProperty(
+      "--code-font-ligatures",
+      fontSettings.fontLigatures ? "normal" : "none"
+    );
+    window.dispatchEvent(new CustomEvent("nice-diff:font-changed"));
+  }, [fontSettings]);
 
   const [leftFile, setLeftFile] = useState<PaneFileState>(() =>
     makePane("Left", "", true)
@@ -326,7 +362,9 @@ export function App() {
       customTitle?: string | null,
       branchLabel?: string | null,
       displayPath?: string | null,
-      revealPath?: string | null
+      revealPath?: string | null,
+      repoRoot?: string | null,
+      gitRef?: string | null
     ) => {
       try {
         const payload = await readFile(path);
@@ -337,6 +375,8 @@ export function App() {
           path: payload.path,
           displayPath: displayPath ?? null,
           revealPath: revealPath ?? payload.path,
+          repoRoot: repoRoot ?? null,
+          gitRef: gitRef ?? null,
           branchLabel: branchLabel ?? null,
           title: customTitle || cleanName,
           content: payload.isBinary
@@ -407,6 +447,8 @@ export function App() {
               path: localPayload.path,
               displayPath: ctx.leftDisplayPath,
               revealPath: ctx.leftRevealPath ?? ctx.outputPath,
+              repoRoot: ctx.repoRoot,
+              gitRef: ctx.leftGitRef ?? "HEAD",
               branchLabel: ctx.leftBranch,
               title: ctx.titleLeft || cleanFileName,
               content: localPayload.content,
@@ -421,6 +463,8 @@ export function App() {
               path: remotePayload.path,
               displayPath: ctx.rightDisplayPath,
               revealPath: ctx.rightRevealPath ?? ctx.outputPath,
+              repoRoot: ctx.repoRoot,
+              gitRef: ctx.rightGitRef ?? "MERGE_HEAD",
               branchLabel: ctx.rightBranch,
               title: ctx.titleRight || cleanFileName,
               content: remotePayload.content,
@@ -453,7 +497,9 @@ export function App() {
               ctx.titleLeft,
               ctx.leftBranch,
               ctx.leftDisplayPath,
-              ctx.leftRevealPath
+              ctx.leftRevealPath,
+              ctx.repoRoot,
+              ctx.leftGitRef
             );
           }
           if (ctx.rightPath) {
@@ -463,7 +509,9 @@ export function App() {
               ctx.titleRight,
               ctx.rightBranch,
               ctx.rightDisplayPath,
-              ctx.rightRevealPath
+              ctx.rightRevealPath,
+              ctx.repoRoot,
+              ctx.rightGitRef
             );
           }
           setScreen("diff");
@@ -639,7 +687,9 @@ export function App() {
         leftFile.title,
         leftFile.branchLabel,
         leftFile.displayPath,
-        leftFile.revealPath
+        leftFile.revealPath,
+        leftFile.repoRoot,
+        leftFile.gitRef
       );
     }
     if (rightFile.path) {
@@ -649,7 +699,9 @@ export function App() {
         rightFile.title,
         rightFile.branchLabel,
         rightFile.displayPath,
-        rightFile.revealPath
+        rightFile.revealPath,
+        rightFile.repoRoot,
+        rightFile.gitRef
       );
     }
     showToast("Reloaded from disk");
@@ -659,19 +711,35 @@ export function App() {
     leftFile.branchLabel,
     leftFile.displayPath,
     leftFile.revealPath,
+    leftFile.repoRoot,
+    leftFile.gitRef,
     rightFile.path,
     rightFile.title,
     rightFile.branchLabel,
     rightFile.displayPath,
     rightFile.revealPath,
+    rightFile.repoRoot,
+    rightFile.gitRef,
     loadPathIntoPane,
     showToast,
   ]);
 
   const handleLoadDemo = useCallback(() => {
     pendingAutoJumpRef.current = true;
-    setLeftFile(makePane("task_runner.ts (HEAD)", DEMO_LEFT, true));
-    setRightFile(makePane("task_runner.ts (Working Tree)", DEMO_RIGHT, true));
+    setLeftFile({
+      ...makePane("task_runner.ts", DEMO_LEFT, true),
+      branchLabel: "main (HEAD)",
+      displayPath: "src/core/task_runner.ts",
+      repoRoot: "/workspace/nicediff-demo",
+      gitRef: "main",
+    });
+    setRightFile({
+      ...makePane("task_runner.ts", DEMO_RIGHT, true),
+      branchLabel: "feature/sync-engine",
+      displayPath: "src/core/task_runner.ts",
+      repoRoot: "/workspace/nicediff-demo",
+      gitRef: "feature/sync-engine",
+    });
     setScreen("diff");
   }, []);
 
@@ -688,8 +756,20 @@ export function App() {
         }
       );
       setMergeSession({
-        localFile: makePane("Local (Yours) — server.ts", MERGE_DEMO_LOCAL, true),
-        remoteFile: makePane("Remote (Theirs) — server.ts", MERGE_DEMO_REMOTE, true),
+        localFile: {
+          ...makePane("server.ts", MERGE_DEMO_LOCAL, true),
+          branchLabel: "main (Local)",
+          displayPath: "src/config/server.ts",
+          repoRoot: "/workspace/nicediff-demo",
+          gitRef: "HEAD",
+        },
+        remoteFile: {
+          ...makePane("server.ts", MERGE_DEMO_REMOTE, true),
+          branchLabel: "feature/tls-config (Remote)",
+          displayPath: "src/config/server.ts",
+          repoRoot: "/workspace/nicediff-demo",
+          gitRef: "MERGE_HEAD",
+        },
         baseContent: MERGE_DEMO_BASE,
         outputPath: null,
         outputEncoding: "UTF-8",
@@ -703,7 +783,7 @@ export function App() {
     }
   }, [showToast, options.ignorePolicy, options.highlightPolicy, options.algorithm]);
 
-  // Browser-only preview mode (?preview=diff-dark | diff-light | merge-dark) for docs screenshots
+  // Browser-only preview mode (?preview=diff-dark | diff-light | merge-dark | history-selection | history-commit) for docs screenshots
   useEffect(() => {
     if (isTauriRuntime()) return;
     const mode = new URLSearchParams(window.location.search).get("preview");
@@ -716,6 +796,20 @@ export function App() {
     } else if (mode === "merge-dark") {
       setTheme("dark");
       void handleLoadMergeDemo();
+    } else if (mode === "history-selection" || mode === "history-commit") {
+      setTheme("dark");
+      handleLoadDemo();
+      setHistoryReq({
+        filePath: "/workspace/nicediff-demo/src/core/task_runner.ts",
+        repoRoot: "/workspace/nicediff-demo",
+        relPath: "src/core/task_runner.ts",
+        gitRef: "feature/sync-engine",
+        startLine: 11,
+        endLine: 18,
+        displayName: "task_runner.ts",
+        branchLabel: "feature/sync-engine",
+        initialScopeMode: mode === "history-commit" ? "commit" : "selection",
+      });
     }
   }, [handleLoadDemo, handleLoadMergeDemo]);
 
@@ -785,11 +879,15 @@ export function App() {
           collapseUnchanged={collapseUnchanged}
           wordWrap={wordWrap}
           theme={theme}
+          fontSettings={fontSettings}
           canReload={Boolean(leftFile.path || rightFile.path)}
           onPrevDiff={() => navigateHunk(-1)}
           onNextDiff={() => navigateHunk(1)}
           onViewModeChange={setViewMode}
           onOptionsChange={(patch) => setOptions((prev) => ({ ...prev, ...patch }))}
+          onFontSettingsChange={(patch) =>
+            setFontSettings((prev) => ({ ...prev, ...patch }))
+          }
           onToggleSyncScroll={() => setSyncScroll((v) => !v)}
           onToggleCollapseUnchanged={() => setCollapseUnchanged((v) => !v)}
           onToggleWordWrap={() => setWordWrap((v) => !v)}
@@ -840,6 +938,7 @@ export function App() {
           onPickRightFile={() => handlePickFile("right", true)}
           onSelectHunk={(h) => setActiveHunkId(h.id)}
           onRegisterJumpHandler={handleRegisterJump}
+          onShowSelectionHistory={setHistoryReq}
         />
       )}
 
@@ -855,10 +954,14 @@ export function App() {
           invokedFromCli={mergeSession.invokedFromCli}
           highlightPolicy={options.highlightPolicy}
           theme={theme}
+          fontSettings={fontSettings}
           syncScroll={syncScroll}
           wordWrap={wordWrap}
           onHighlightPolicyChange={(nextPolicy) =>
             setOptions((prev) => ({ ...prev, highlightPolicy: nextPolicy }))
+          }
+          onFontSettingsChange={(patch) =>
+            setFontSettings((prev) => ({ ...prev, ...patch }))
           }
           onToggleSyncScroll={() => setSyncScroll((v) => !v)}
           onToggleWordWrap={() => setWordWrap((v) => !v)}
@@ -867,10 +970,17 @@ export function App() {
           onReturnWelcome={() => setScreen("welcome")}
           onApplyMerge={handleApplyMerge}
           onAbortMerge={handleAbortMerge}
+          onShowSelectionHistory={setHistoryReq}
         />
       )}
 
       {showGitModal && <GitSetupModal onClose={() => setShowGitModal(false)} />}
+      {historyReq && (
+        <SelectionHistoryModal
+          request={historyReq}
+          onClose={() => setHistoryReq(null)}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

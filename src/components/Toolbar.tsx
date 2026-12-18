@@ -21,6 +21,8 @@ import type {
   ThemeMode,
   ViewMode,
 } from "../types/diff";
+import type { FontSettings } from "../utils/prefs";
+import { FontSettingsPopover } from "./FontSettingsPopover";
 
 export interface ToolbarProps {
   totalHunks: number;
@@ -31,11 +33,13 @@ export interface ToolbarProps {
   collapseUnchanged: boolean;
   wordWrap: boolean;
   theme: ThemeMode;
+  fontSettings: FontSettings;
   canReload: boolean;
   onPrevDiff: () => void;
   onNextDiff: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onOptionsChange: (patch: Partial<DiffOptions>) => void;
+  onFontSettingsChange: (patch: Partial<FontSettings>) => void;
   onToggleSyncScroll: () => void;
   onToggleCollapseUnchanged: () => void;
   onToggleWordWrap: () => void;
@@ -55,11 +59,13 @@ export function Toolbar({
   collapseUnchanged,
   wordWrap,
   theme,
+  fontSettings,
   canReload,
   onPrevDiff,
   onNextDiff,
   onViewModeChange,
   onOptionsChange,
+  onFontSettingsChange,
   onToggleSyncScroll,
   onToggleCollapseUnchanged,
   onToggleWordWrap,
@@ -246,6 +252,11 @@ export function Toolbar({
           <Terminal size={14} />
           Git / CLI
         </button>
+
+        <FontSettingsPopover
+          fontSettings={fontSettings}
+          onChange={onFontSettingsChange}
+        />
 
         <button
           type="button"

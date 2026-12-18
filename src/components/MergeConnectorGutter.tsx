@@ -126,6 +126,7 @@ export function MergeConnectorGutter({
   const geomsRef = useRef<GutterGeom[]>([]);
   const [geoms, setGeoms] = useState<GutterGeom[]>([]);
   const [themeTick, setThemeTick] = useState(0);
+  const [resizeTick, setResizeTick] = useState(0);
 
   // Re-paint canvas automatically whenever data-theme toggles between dark & light
   useEffect(() => {
@@ -135,6 +136,15 @@ export function MergeConnectorGutter({
       attributeFilter: ["data-theme"],
     });
     return () => obs.disconnect();
+  }, []);
+
+  // Re-paint canvas whenever gutter height changes (initial flex layout or window resize)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setResizeTick((t) => t + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
@@ -202,6 +212,7 @@ export function MergeConnectorGutter({
       canvas.width = targetW;
       canvas.height = targetH;
     }
+    canvas.style.height = `${height}px`;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -261,7 +272,7 @@ export function MergeConnectorGutter({
       ctx.lineWidth = isActive ? 1.8 : 1;
       ctx.stroke();
     }
-  }, [chunks, side, activeChunkId, leftPaneRef, rightPaneRef, redrawTick, themeTick]);
+  }, [chunks, side, activeChunkId, leftPaneRef, rightPaneRef, redrawTick, themeTick, resizeTick]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

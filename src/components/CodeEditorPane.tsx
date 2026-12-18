@@ -317,6 +317,14 @@ const intellijLightHighlight = HighlightStyle.define([
   { tag: [t.operator, t.punctuation], color: "#1e1f22" },
 ]);
 
+export interface EditorContextMenuPayload {
+  clientX: number;
+  clientY: number;
+  startLine: number;
+  endLine: number;
+  selectedText: string;
+}
+
 export interface CodeEditorPaneProps {
   side: "left" | "right";
   content: string;
@@ -339,6 +347,8 @@ export interface CodeEditorPaneProps {
   onSaveShortcut: () => void;
   onUndoShortcut?: () => void;
   onRedoShortcut?: () => void;
+  onContextMenu?: (payload: EditorContextMenuPayload) => void;
+  onHistoryShortcut?: (range: { startLine: number; endLine: number }) => void;
 }
 
 export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
@@ -365,6 +375,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
       onSaveShortcut,
       onUndoShortcut,
       onRedoShortcut,
+      onContextMenu,
+      onHistoryShortcut,
     } = props;
 
     const hostRef = useRef<HTMLDivElement | null>(null);
@@ -383,6 +395,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     const onSaveRef = useRef(onSaveShortcut);
     const onUndoRef = useRef(onUndoShortcut);
     const onRedoRef = useRef(onRedoShortcut);
+    const onContextMenuRef = useRef(onContextMenu);
+    const onHistoryShortcutRef = useRef(onHistoryShortcut);
     const suppressExternalSyncRef = useRef(false);
 
     onChangeRef.current = onChange;
@@ -393,6 +407,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     onSaveRef.current = onSaveShortcut;
     onUndoRef.current = onUndoShortcut;
     onRedoRef.current = onRedoShortcut;
+    onContextMenuRef.current = onContextMenu;
+    onHistoryShortcutRef.current = onHistoryShortcut;
 
     useEffect(() => {
       if (!hostRef.current) return;
@@ -433,6 +449,19 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
               return true;
             }
             return false;
+          },
+        },
+        {
+          key: "Mod-Shift-h",
+          run: (view) => {
+            if (!onHistoryShortcutRef.current) return false;
+            const { from, to } = view.state.selection.main;
+            const doc = view.state.doc;
+            const startLine = doc.lineAt(from).number;
+            const endPos = to > from && doc.lineAt(to).from === to ? to - 1 : to;
+            const endLine = doc.lineAt(endPos).number;
+            onHistoryShortcutRef.current({ startLine, endLine });
+            return true;
           },
         },
       ]);
@@ -504,10 +533,37 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
 
       const handleScroll = () => onScrollRef.current();
       const handleUserInteract = () => onUserInteractRef.current?.();
+      const handleContextMenu = (e: MouseEvent) => {
+        if (!onContextMenuRef.current) return;
+        e.preventDefault();
+        const doc = view.state.doc;
+        let { from, to } = view.state.selection.main;
+        // If nothing is selected, target the line at the right-click pointer position
+        if (from === to) {
+          const clickPos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (clickPos !== null) {
+            from = clickPos;
+            to = clickPos;
+          }
+        }
+        const startLine = doc.lineAt(from).number;
+        const endPos = to > from && doc.lineAt(to).from === to ? to - 1 : to;
+        const endLine = doc.lineAt(endPos).number;
+        const selectedText = from < to ? doc.sliceString(from, to) : "";
+        onContextMenuRef.current({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          startLine,
+          endLine,
+          selectedText,
+        });
+      };
+
       view.scrollDOM.addEventListener("scroll", handleScroll, { passive: true });
       view.scrollDOM.addEventListener("wheel", handleUserInteract, { passive: true });
       view.scrollDOM.addEventListener("pointerdown", handleUserInteract, { passive: true });
       view.scrollDOM.addEventListener("touchstart", handleUserInteract, { passive: true });
+      view.contentDOM.addEventListener("contextmenu", handleContextMenu);
 
       const resizeObs = new ResizeObserver(() => {
         (onLayoutChangeRef.current ?? onScrollRef.current)();
@@ -520,6 +576,7 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
         view.scrollDOM.removeEventListener("wheel", handleUserInteract);
         view.scrollDOM.removeEventListener("pointerdown", handleUserInteract);
         view.scrollDOM.removeEventListener("touchstart", handleUserInteract);
+        view.contentDOM.removeEventListener("contextmenu", handleContextMenu);
         view.destroy();
         viewRef.current = null;
       };
@@ -616,6 +673,31 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
       expandedBlocks,
       onExpandBlock,
     ]);
+
+    // Re-measure CodeMirror line heights & Bezier ribbons when font settings or web fonts change
+    useEffect(() => {
+      const remeasure = () => {
+        const view = viewRef.current;
+        if (!view) return;
+        view.requestMeasure({
+          read: () => {
+            (onLayoutChangeRef.current ?? onScrollRef.current)();
+          },
+        });
+      };
+
+      window.addEventListener("nice-diff:font-changed", remeasure);
+      let cancelled = false;
+      if (typeof document !== "undefined" && document.fonts?.ready) {
+        void document.fonts.ready.then(() => {
+          if (!cancelled) remeasure();
+        });
+      }
+      return () => {
+        cancelled = true;
+        window.removeEventListener("nice-diff:font-changed", remeasure);
+      };
+    }, []);
 
     useImperativeHandle(
       ref,

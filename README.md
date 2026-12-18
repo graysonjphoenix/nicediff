@@ -24,18 +24,30 @@ IntelliJ IDEA has one of the best code diff and 3-way merge viewers ever built �
 
 **Nice Diff** brings IDEA's beloved diff & merge experience into a **~12 MB standalone native desktop app** with instant startup and seamless CLI / Git integration across **macOS, Windows, and Linux**.
 
-### Screenshots
+### Screenshots & Feature Highlights
 
-**2-Way Side-by-Side Diff (Darcula Dark)** — semantic Blue (modified) / Green (inserted) / Gray (deleted) coloring, IDEA-style per-character inline highlighting (English & CJK), smooth curved SVG Bezier connectors with zero empty hatched padding, and right-edge overview minimap:
+**1. 2-Way Side-by-Side Diff (Darcula Dark)** — automatic Git branch badges (`main (HEAD)` vs `feature/...`), semantic Blue (modified) / Green (inserted) / Gray (deleted) coloring, IDEA-style per-character inline highlighting (English & CJK), bundled **JetBrains Mono** with ligatures, Retina `<canvas>` curved Bezier connectors with zero empty hatched padding, and right-edge overview minimap:
 
 <p align="center">
   <img src="docs/screenshots/diff-side-by-side.png" alt="Nice Diff — 2-Way Side-by-Side Diff (Darcula Dark)" width="100%" />
 </p>
 
-**3-Way Merge (`git mergetool`)** — `Local | Result | Remote` layout with dual curved Bezier gutters, red conflict highlighting, `>>` / `<<` / `×` chunk actions, and one-click **Resolve Non-Conflicting** Magic Wand:
+**2. 3-Way Merge (`git mergetool`)** — `Local | Result | Remote` layout with dual curved Bezier gutters, red conflict highlighting with char/word/line granularity, `>>` / `<<` / `×` chunk actions, IDEA diagonal append arrows (`↘`/`↙`) to keep both sides, one-click **Resolve Non-Conflicting** Magic Wand, and unified Undo/Redo:
 
 <p align="center">
   <img src="docs/screenshots/merge-three-way.png" alt="Nice Diff — 3-Way Merge Tool" width="100%" />
+</p>
+
+**3. Show History for Selection (`Right-Click` / `Cmd+Shift+H`)** — select any lines in any Diff or Merge pane to trace their exact Git commit history (`git log -L`) against that pane's branch/ref (`HEAD`, `<branch>`, or `MERGE_HEAD`), with synchronized Side-by-Side char-level diff & Unified patch views:
+
+<p align="center">
+  <img src="docs/screenshots/selection-history.png" alt="Nice Diff — Show History for Selection" width="100%" />
+</p>
+
+**4. Full Commit Inspector** — click **Full Commit** (or double-click any commit row) inside the history modal to inspect every affected file (`M` / `A` / `D` / `R` badges & `+add -del` stats) with full-file synchronized Side-by-Side diff and `↑` / `↓` change navigation:
+
+<p align="center">
+  <img src="docs/screenshots/full-commit.png" alt="Nice Diff — Full Commit Inspector" width="100%" />
 </p>
 
 <details>
@@ -50,31 +62,37 @@ IntelliJ IDEA has one of the best code diff and 3-way merge viewers ever built �
 
 | Aspect | Traditional Diff Tools | Nice Diff |
 |---|---|---|
-| **Visual Alignment** | Inserts large diagonal-hatched blank voids (`////`), wasting screen space | Keeps both files compact and links hunks with smooth **curved Bezier ribbons** |
+| **Visual Alignment** | Inserts large diagonal-hatched blank voids (`////`), wasting screen space | Keeps both files compact and links hunks with smooth **Retina curved Bezier ribbons** |
 | **Change Semantics** | Often colors modifications and insertions in the same flat tint | Clear 3-color semantics (**Blue** modified / **Green** inserted / **Gray** deleted, **Red** merge conflicts) |
 | **Inline Precision** | Whole-line highlight or coarse word blocks | **Two-stage character-level highlighting** down to every single character (including CJK & Emoji) |
-| **Code Readability** | Plain uncolored text or dated UI | Modern **Darcula Dark & IntelliJ Light** themes with lazy-loaded syntax highlighting (14+ languages) |
-| **Startup & Footprint** | Full IDE (~1 GB, slow boot) or legacy commercial desktop suite | **~12 MB native Tauri binary**, instant startup, **MIT open source** |
+| **Git Intelligence** | Raw `/tmp/git-blob-xxx` paths, no history lookup | **Branch pills**, hover full path + Reveal in Finder, **Show History for Selection** & **Full Commit Inspector** |
+| **Typography & Themes** | Dated UI or plain system monospace | **Darcula Dark & IntelliJ Light**, **bundled JetBrains Mono** + live custom font / size / ligatures popover, 14+ syntax grammars |
+| **Startup & Footprint** | Full IDE (~1 GB, slow boot) or paid commercial suite | **~13 MB native Tauri binary**, instant startup, **MIT open source** |
 
 ## Features
 
 ### 2-Way File Diff (Read-Only Display)
 - **Side-by-Side & Unified Views** with one-click switching.
-- **Curved SVG Bezier Connector Ribbons** smoothly linking changed blocks across panes at 60fps.
+- **Retina `<canvas>` Curved Bezier Connector Ribbons** smoothly linking changed blocks across panes at 60fps with zero tile tearing.
 - **Two-Stage Character-Level Highlighting (IDEA-style)**: pairs corresponding lines inside modified hunks, aligns unchanged words as anchors, and refines changed segments down to every single character (with accurate UTF-16 offsets for CJK & Emoji).
-- **Anchor-Mapped Synchronized Scrolling**: keeps unchanged code aligned across panes even across large insertions or deletions.
+- **Vertical & Horizontal Synchronized Scrolling**: anchor-mapped vertical alignment plus simultaneous horizontal scroll sync across panes.
+- **Git-Aware Headers**: replaces `/tmp/git-blob-...` paths with clean branch badges (`main (HEAD)`, `feature/...`), shows full file paths on hover, and opens the file's directory in Finder / Explorer with one click.
 - **Read-Only Safety**: file diffs are strictly read-only so you never accidentally modify source files while reviewing; includes a dedicated **Blank Text Compare** scratchpad for quick clipboard snippets.
-- **Smart Navigation**: automatically jumps to the first difference on open and disables Prev/Next navigation when `≤ 1` difference exists.
-- **Hunk Boundary Beautification**: shifts pure insert/delete boundaries onto blank lines for cleaner code hunks.
-- **Overview Minimap Ruler**, **Collapsible Unchanged Fragments**, and **Darcula Dark / IntelliJ Light** themes.
+- **Smart Navigation & Beautification**: auto-jumps to the first difference on open, disables Prev/Next when `≤ 1` difference exists, and aligns insert/delete boundaries onto blank lines.
 
 ### 3-Way Merge (`git mergetool`)
-- **Authentic IDEA 3-Pane Layout**: `Local (Read-Only)` | `Result (Editable)` | `Remote (Read-Only)` with dual curved SVG Bezier gutters on both sides.
+- **Authentic IDEA 3-Pane Layout**: `Local (Read-Only)` | `Result (Editable)` | `Remote (Read-Only)` with dual Retina curved Bezier gutters on both sides.
 - **Magic Wand (`Resolve Non-Conflicting`)**: one-click atomic resolution of all `LeftOnly`, `RightOnly`, and `BothSame` changes, leaving only true conflicts highlighted in red.
-- **Per-Chunk Conflict Resolution**: `>>` (Accept Local), `<<` (Accept Remote), `×` (Ignore), plus IDEA's **Accept One → Append the Other** workflow to keep both sides in any order, with full `Cmd/Ctrl+Z` undo/redo in the Result pane.
+- **Per-Chunk Conflict Resolution**: `>>` (Accept Local), `<<` (Accept Remote), `×` (Ignore), **IDEA diagonal append arrows (`↘`/`↙`)** after accepting one side to keep both in any order, and automatic dual-side resolution with subtle dotted guides when the opposite side is empty/deleted.
+- **Unified Undo / Redo & Persistent Preferences**: `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z` atomically restore both Result text and chunk ribbon states; highlighting granularity, theme, and typography persist across multi-file `git mergetool` runs.
 - **Git Exit-Code Contract (`trustExitCode = true`)**: clicking **Apply & Finish** writes `$MERGED` (preserving encoding & line endings) and exits `0`; clicking **Abort** or closing the window exits `1` so Git never silently marks unresolved conflicts as merged.
 
-### Comparison Policies & Languages
+### Git Selection History & Full Commit Inspector
+- **Show History for Selection**: select any lines in any Diff or Merge pane and **Right-Click → Show History for Selection** (or press `Cmd/Ctrl + Shift + H`) to trace `git log -L` commits for that exact branch/ref (`HEAD`, `<branch>`, or `MERGE_HEAD`).
+- **Full Commit Mode**: toggle **Full Commit** (or double-click a commit row) to browse every file changed in that commit (`A/M/D/R` status badges + `+add -del` stats) with synchronized Side-by-Side / Unified diff and `↑` / `↓` change navigation.
+
+### Typography, Comparison Policies & Languages
+- **Bundled JetBrains Mono + Live Typography Popover**: ships with official **JetBrains Mono** (SIL OFL 1.1) out of the box, plus a toolbar popover (`T`) to switch presets (`SF Mono`, `Menlo`, `Fira Code`, `Cascadia Code`, `Consolas`), enter **any custom locally installed font** (e.g. `Berkeley Mono`, `Maple Mono`), adjust font size (`10px–22px`), and toggle programming ligatures (`=> != ===`).
 - **Whitespace policies**: `Do not ignore`, `Trim whitespaces`, `Ignore whitespaces`, `Ignore whitespaces & empty`.
 - **Highlighting levels**: `Highlight chars (IDEA)`, `Highlight words`, `Highlight lines`, `Do not highlight`.
 - **Diff algorithms**: `Myers` & `Patience`.
@@ -87,8 +105,9 @@ IntelliJ IDEA has one of the best code diff and 3-way merge viewers ever built �
 |---|---|
 | `F7` / `Alt + Down` | Jump to Next Difference / Unresolved Change |
 | `Shift + F7` / `Alt + Up` | Jump to Previous Difference / Unresolved Change |
+| `Cmd / Ctrl + Shift + H` | Show Git History for Selected Lines |
 | `Cmd / Ctrl + F` | Find in active pane |
-| `Cmd / Ctrl + Z` / `Shift+Z` | Undo / Redo (Merge Result pane) |
+| `Cmd / Ctrl + Z` / `Shift+Z` | Undo / Redo (Merge Result pane & chunk states) |
 | `Cmd / Ctrl + S` | Apply & Finish (Merge mode) |
 
 ## Installation
@@ -208,3 +227,5 @@ nice-diff-tool/
 ## License
 
 Released under the [MIT License](./LICENSE).
+
+Bundled [JetBrains Mono](https://www.jetbrains.com/lp/mono/) font files (`src/assets/fonts/jetbrains-mono/`) are licensed under the [SIL Open Font License 1.1](./src/assets/fonts/jetbrains-mono/OFL.txt).

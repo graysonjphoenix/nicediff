@@ -31,13 +31,24 @@ import type {
 } from "../types/diff";
 import { detectLanguageMeta, loadLanguageExtension } from "../utils/language";
 import { buildLineRangeChange } from "../utils/applyHunk";
-import { CodeEditorPane, type EditorPaneHandle } from "./CodeEditorPane";
+import type { FontSettings } from "../utils/prefs";
+import { FontSettingsPopover } from "./FontSettingsPopover";
+import {
+  CodeEditorPane,
+  type EditorContextMenuPayload,
+  type EditorPaneHandle,
+} from "./CodeEditorPane";
+import {
+  EditorContextMenu,
+  type EditorContextMenuState,
+} from "./EditorContextMenu";
 import {
   MergeConnectorGutter,
   type LiveMergeChunk,
 } from "./MergeConnectorGutter";
 import { OverviewRuler } from "./OverviewRuler";
 import { PathHoverLabel } from "./PathHoverLabel";
+import type { SelectionHistoryModalProps } from "./SelectionHistoryModal";
 
 export interface MergeWorkspaceProps {
   localFile: PaneFileState;
@@ -50,9 +61,11 @@ export interface MergeWorkspaceProps {
   invokedFromCli: boolean;
   highlightPolicy: HighlightPolicy;
   theme: ThemeMode;
+  fontSettings: FontSettings;
   syncScroll: boolean;
   wordWrap: boolean;
   onHighlightPolicyChange: (policy: HighlightPolicy) => void;
+  onFontSettingsChange: (patch: Partial<FontSettings>) => void;
   onToggleSyncScroll: () => void;
   onToggleWordWrap: () => void;
   onToggleTheme: () => void;
@@ -60,6 +73,7 @@ export interface MergeWorkspaceProps {
   onReturnWelcome: () => void;
   onApplyMerge: (mergedContent: string) => Promise<void>;
   onAbortMerge: () => Promise<void>;
+  onShowSelectionHistory: (req: SelectionHistoryModalProps["request"]) => void;
 }
 
 interface MergeSnapshot {
@@ -128,9 +142,11 @@ export function MergeWorkspace({
   invokedFromCli,
   highlightPolicy,
   theme,
+  fontSettings,
   syncScroll,
   wordWrap,
   onHighlightPolicyChange,
+  onFontSettingsChange,
   onToggleSyncScroll,
   onToggleWordWrap,
   onToggleTheme,
@@ -138,6 +154,7 @@ export function MergeWorkspace({
   onReturnWelcome,
   onApplyMerge,
   onAbortMerge,
+  onShowSelectionHistory,
 }: MergeWorkspaceProps) {
   const localPaneRef = useRef<EditorPaneHandle | null>(null);
   const centerPaneRef = useRef<EditorPaneHandle | null>(null);
@@ -150,6 +167,9 @@ export function MergeWorkspace({
   const [activeChunkId, setActiveChunkId] = useState<number | null>(null);
   const [redrawTick, setRedrawTick] = useState(0);
   const [confirmUnresolved, setConfirmUnresolved] = useState(false);
+  const [contextMenu, setContextMenu] = useState<EditorContextMenuState | null>(
+    null
+  );
 
   // Unified Undo / Redo history tracking BOTH center text and chunk resolution state
   const undoStackRef = useRef<MergeSnapshot[]>([]);
@@ -892,6 +912,57 @@ export function MergeWorkspace({
     void onApplyMerge(resultContent);
   }, [unresolvedConflicts.length, onApplyMerge, resultContent]);
 
+  const triggerMergeHistory = useCallback(
+    (
+      pane: "local" | "center" | "remote",
+      startLine: number,
+      endLine: number
+    ) => {
+      const file = pane === "remote" ? remoteFile : localFile;
+      const targetPath = file.revealPath ?? outputPath ?? file.path;
+      if (!targetPath) return;
+      onShowSelectionHistory({
+        filePath: targetPath,
+        repoRoot: file.repoRoot,
+        relPath: file.displayPath,
+        gitRef: file.gitRef ?? (pane === "remote" ? "MERGE_HEAD" : "HEAD"),
+        startLine,
+        endLine,
+        displayName: file.title,
+        branchLabel:
+          pane === "center"
+            ? localFile.branchLabel ?? "HEAD"
+            : file.branchLabel,
+      });
+    },
+    [localFile, remoteFile, outputPath, onShowSelectionHistory]
+  );
+
+  const openMergeContextMenu = useCallback(
+    (
+      pane: "local" | "center" | "remote",
+      payload: EditorContextMenuPayload
+    ) => {
+      const file = pane === "remote" ? remoteFile : localFile;
+      const targetPath = file.revealPath ?? outputPath ?? file.path;
+      setContextMenu({
+        x: payload.clientX,
+        y: payload.clientY,
+        startLine: payload.startLine,
+        endLine: payload.endLine,
+        selectedText: payload.selectedText,
+        canShowHistory: Boolean(targetPath),
+        revealPath: targetPath,
+        onShowHistory: () =>
+          triggerMergeHistory(pane, payload.startLine, payload.endLine),
+        onReveal: () => {
+          if (targetPath) void revealInFolder(targetPath);
+        },
+      });
+    },
+    [localFile, remoteFile, outputPath, triggerMergeHistory]
+  );
+
   const activeUnresolvedIdx = unresolvedChunks.findIndex(
     (c) => c.id === activeChunkId
   );
@@ -1028,6 +1099,10 @@ export function MergeWorkspace({
             <Terminal size={14} />
             Git / CLI
           </button>
+          <FontSettingsPopover
+            fontSettings={fontSettings}
+            onChange={onFontSettingsChange}
+          />
           <button
             type="button"
             className="tb-btn icon-only"
@@ -1202,6 +1277,10 @@ export function MergeWorkspace({
           onLayoutChange={scheduleRedraw}
           onUserInteract={() => markUserScrollOwner("left")}
           onSaveShortcut={() => {}}
+          onContextMenu={(p) => openMergeContextMenu("local", p)}
+          onHistoryShortcut={({ startLine, endLine }) =>
+            triggerMergeHistory("local", startLine, endLine)
+          }
         />
 
         <MergeConnectorGutter
@@ -1239,6 +1318,10 @@ export function MergeWorkspace({
           onSaveShortcut={handleApplyClick}
           onUndoShortcut={handleUndo}
           onRedoShortcut={handleRedo}
+          onContextMenu={(p) => openMergeContextMenu("center", p)}
+          onHistoryShortcut={({ startLine, endLine }) =>
+            triggerMergeHistory("center", startLine, endLine)
+          }
         />
 
         <MergeConnectorGutter
@@ -1273,6 +1356,10 @@ export function MergeWorkspace({
           onLayoutChange={scheduleRedraw}
           onUserInteract={() => markUserScrollOwner("right")}
           onSaveShortcut={() => {}}
+          onContextMenu={(p) => openMergeContextMenu("remote", p)}
+          onHistoryShortcut={({ startLine, endLine }) =>
+            triggerMergeHistory("remote", startLine, endLine)
+          }
         />
 
         <OverviewRuler
@@ -1346,6 +1433,11 @@ export function MergeWorkspace({
           </div>
         </div>
       )}
+
+      <EditorContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+      />
     </>
   );
 }

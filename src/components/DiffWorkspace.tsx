@@ -11,10 +11,19 @@ import type {
   ViewMode,
 } from "../types/diff";
 import { detectLanguageMeta, loadLanguageExtension } from "../utils/language";
-import { CodeEditorPane, type EditorPaneHandle } from "./CodeEditorPane";
+import {
+  CodeEditorPane,
+  type EditorContextMenuPayload,
+  type EditorPaneHandle,
+} from "./CodeEditorPane";
 import { DiffConnectorGutter } from "./DiffConnectorGutter";
+import {
+  EditorContextMenu,
+  type EditorContextMenuState,
+} from "./EditorContextMenu";
 import { OverviewRuler } from "./OverviewRuler";
 import { PathHoverLabel } from "./PathHoverLabel";
+import type { SelectionHistoryModalProps } from "./SelectionHistoryModal";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 
 export interface DiffWorkspaceProps {
@@ -34,6 +43,7 @@ export interface DiffWorkspaceProps {
   onPickRightFile: () => void;
   onSelectHunk: (hunk: DiffHunk) => void;
   onRegisterJumpHandler: (fn: (hunk: DiffHunk) => void) => void;
+  onShowSelectionHistory: (req: SelectionHistoryModalProps["request"]) => void;
 }
 
 function mapLineByAnchors(
@@ -88,12 +98,16 @@ export function DiffWorkspace({
   onPickRightFile,
   onSelectHunk,
   onRegisterJumpHandler,
+  onShowSelectionHistory,
 }: DiffWorkspaceProps) {
   const leftPaneRef = useRef<EditorPaneHandle | null>(null);
   const rightPaneRef = useRef<EditorPaneHandle | null>(null);
 
   const [redrawTick, setRedrawTick] = useState(0);
   const [expandedBlocks, setExpandedBlocks] = useState<Set<string>>(() => new Set());
+  const [contextMenu, setContextMenu] = useState<EditorContextMenuState | null>(
+    null
+  );
   const rafRef = useRef<number | null>(null);
   const userScrollOwnerRef = useRef<{ pane: "left" | "right" | null; until: number }>({
     pane: null,
@@ -233,6 +247,45 @@ export function DiffWorkspace({
   }, []);
 
   const noopSave = useCallback(() => {}, []);
+
+  const triggerHistoryForPane = useCallback(
+    (file: PaneFileState, startLine: number, endLine: number) => {
+      const targetPath = file.revealPath ?? file.path;
+      if (!targetPath) return;
+      onShowSelectionHistory({
+        filePath: targetPath,
+        repoRoot: file.repoRoot,
+        relPath: file.displayPath,
+        gitRef: file.gitRef,
+        startLine,
+        endLine,
+        displayName: file.title,
+        branchLabel: file.branchLabel,
+      });
+    },
+    [onShowSelectionHistory]
+  );
+
+  const openContextMenuForPane = useCallback(
+    (file: PaneFileState, payload: EditorContextMenuPayload) => {
+      const targetPath = file.revealPath ?? file.path;
+      setContextMenu({
+        x: payload.clientX,
+        y: payload.clientY,
+        startLine: payload.startLine,
+        endLine: payload.endLine,
+        selectedText: payload.selectedText,
+        canShowHistory: Boolean(targetPath),
+        revealPath: targetPath,
+        onShowHistory: () =>
+          triggerHistoryForPane(file, payload.startLine, payload.endLine),
+        onReveal: () => {
+          if (targetPath) void revealInFolder(targetPath);
+        },
+      });
+    },
+    [triggerHistoryForPane]
+  );
 
   const leftLangMeta = useMemo(
     () => detectLanguageMeta(leftFile.path ?? leftFile.title),
@@ -410,6 +463,10 @@ export function DiffWorkspace({
               onLayoutChange={scheduleRedraw}
               onUserInteract={() => markUserScrollOwner("left")}
               onSaveShortcut={noopSave}
+              onContextMenu={(p) => openContextMenuForPane(leftFile, p)}
+              onHistoryShortcut={({ startLine, endLine }) =>
+                triggerHistoryForPane(leftFile, startLine, endLine)
+              }
             />
 
             <DiffConnectorGutter
@@ -441,6 +498,10 @@ export function DiffWorkspace({
               onLayoutChange={scheduleRedraw}
               onUserInteract={() => markUserScrollOwner("right")}
               onSaveShortcut={noopSave}
+              onContextMenu={(p) => openContextMenuForPane(rightFile, p)}
+              onHistoryShortcut={({ startLine, endLine }) =>
+                triggerHistoryForPane(rightFile, startLine, endLine)
+              }
             />
           </>
         ) : (
@@ -491,6 +552,11 @@ export function DiffWorkspace({
           )}
         </div>
       </footer>
+
+      <EditorContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+      />
     </>
   );
 }

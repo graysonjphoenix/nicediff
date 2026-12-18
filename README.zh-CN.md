@@ -24,18 +24,30 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
 
 **Nice Diff** 将 IDEA 的核心 Diff 与 Merge 体验独立封装成了一个 **仅约 12 MB 的跨平台原生桌面客户端**，毫秒级启动，开箱即用对接 `git difftool` 与 `git mergetool`，支持 **macOS / Windows / Linux**。
 
-### 界面预览
+### 界面预览与核心亮点
 
-**2-Way 双栏对比（Darcula 暗色）**：语义化蓝/绿/灰差异着色、中英文行内逐字精准高亮、无斜线空白占位的平滑弧形贝塞尔连接带与右侧全局差异概览标尺：
+**1. 2-Way 双栏对比（Darcula 暗色）**：自动识别并展示 Git 分支标签（`main (HEAD)` / `feature/...`）、蓝/绿/灰语义差异着色、中英文行内逐字精准高亮、内置 **JetBrains Mono** 等宽连字字体、零撕裂 Retina `<canvas>` 弧形贝塞尔连接带与右侧全局概览标尺：
 
 <p align="center">
   <img src="docs/screenshots/diff-side-by-side.png" alt="Nice Diff — 2-Way 双栏对比（Darcula 暗色）" width="100%" />
 </p>
 
-**3-Way 三方合并（`git mergetool`）**：`Local | Result | Remote` 经典三栏布局、左右双贝塞尔连接带、红色冲突高亮、`>> / << / ×` 逐块决断与 **Resolve Non-Conflicting** 魔棒一键解决非冲突变更：
+**2. 3-Way 三方合并（`git mergetool`）**：`Local | Result | Remote` 经典三栏布局、左右双贝塞尔连接带、支持字符/词/行粒度的红色冲突高亮、`>> / << / ×` 逐块决断、采纳一侧后的 IDEA 斜向下追加箭头（`↘`/`↙`）、**Resolve Non-Conflicting** 魔棒一键解决非冲突变更与统一撤销/重做：
 
 <p align="center">
   <img src="docs/screenshots/merge-three-way.png" alt="Nice Diff — 3-Way 三方合并" width="100%" />
+</p>
+
+**3. 选中代码查看提交历史（右键 / `Cmd+Shift+H`）**：在任意 Diff 或 Merge 面板选中代码行即可执行行级 `git log -L`，自动匹配该侧分支/引用（`HEAD` / 分支名 / `MERGE_HEAD`），在 IDEA 风格上下分栏浮窗中联动浏览提交记录与左右同步滚动的字符级变更对比：
+
+<p align="center">
+  <img src="docs/screenshots/selection-history.png" alt="Nice Diff — 选中代码提交历史" width="100%" />
+</p>
+
+**4. 查看当次完整提交（Full Commit Inspector）**：在历史浮窗内一键切换 **Full Commit**（或双击任意提交行），左侧展示该次提交所有改动文件（`M / A / D / R` 状态徽标 + `+增 -删` 统计，自动定位当前文件），右侧展示完整文件左右同步对比与 `↑ / ↓` 变更跳转：
+
+<p align="center">
+  <img src="docs/screenshots/full-commit.png" alt="Nice Diff — 查看完整提交" width="100%" />
 </p>
 
 <details>
@@ -50,31 +62,37 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
 
 | 对比维度 | 传统对比工具 | Nice Diff |
 |---|---|---|
-| **块级对齐方式** | 往往在单侧插入大块斜线空白占位（`////`），浪费视野 | 保持左右代码紧凑完整，通过 **平滑弧形贝塞尔连接带** 直观串联 |
+| **块级对齐方式** | 往往在单侧插入大块斜线空白占位（`////`），浪费视野 | 保持左右代码紧凑完整，通过 **Retina 弧形贝塞尔连接带** 直观串联 |
 | **改动语义区分** | 新增与修改常混用同一种底色，一眼难区分 | 清晰语义配色（**蓝**=修改 / **绿**=新增 / **灰**=删除，**红**=三方冲突） |
 | **行内高亮精度** | 整行泛色或较粗的整词高亮 | **两阶段逐字级高亮**，精确到每一个字符（完整支持中文与 Emoji） |
-| **阅读与颜值** | 无语法高亮或老旧界面风格 | 现代 **Darcula 暗色 + IntelliJ 亮色**，14+ 语言按需语法高亮 |
-| **体积与定位** | 完整 IDE（上 GB、冷启动慢）或付费商业软件 | **仅约 12 MB 原生应用**，毫秒启动，**MIT 开源免费** |
+| **Git 深度融合** | 仅显示 `/tmp/git-blob-xxx` 临时路径，无法查历史 | **分支名徽标**、悬停完整路径 + 一键打开目录、**选中行提交历史 & 完整提交检视** |
+| **字体与颜值** | 无语法高亮或老旧界面风格 | **Darcula 暗色 + IntelliJ 亮色**，**内置 JetBrains Mono** + 自由切换本机字体/字号/连字，14+ 语言高亮 |
+| **体积与定位** | 完整 IDE（上 GB、冷启动慢）或付费商业软件 | **仅约 13 MB 原生应用**，毫秒启动，**MIT 开源免费** |
 
 ## 核心特性
 
 ### 2-Way 文件对比（只读展示）
 - **双栏（Side-by-Side）与单栏（Unified）视图**一键切换。
-- **弧形 SVG 贝塞尔连接带**：滚动、缩放时 60fps 实时重绘，直观串联左右差异块。
+- **Retina `<canvas>` 弧形贝塞尔连接带**：滚动、缩放时 60fps 实时重绘，彻底杜绝撕裂残影。
 - **IDEA 风格行内逐字高亮（默认）**：多行修改块先做相似度行配对，再以未变更词为锚点细化到**每一个字符**（完整支持中文与 Emoji 的 UTF-16 精确偏移）。
-- **锚点分段线性同步滚动**：即使单侧新增/删除大量代码，未变更对齐行依然保持居中同步。
+- **纵向 + 横向双向同步滚动**：纵向基于锚点分段线性对齐，横向左右滚动同样保持同步。
+- **Git 感知文件头**：`git difftool` 唤起时自动展示清晰分支标签而非临时目录；鼠标悬停文件名查看完整路径，一键在 Finder / 文件管理器中定位文件。
 - **纯只读安全展示**：文件对比模式严格只读，杜绝误改原文件；同时内置「Blank Text Compare」空白文本粘贴对比入口。
-- **智能差异导航**：打开后默认自动定位到第一处差异；仅存在 0 或 1 处差异时自动禁用「上一个 / 下一个」按钮与快捷键。
-- **差异边界美化**：自动将纯新增/删除块边界对齐到空行，避免函数插入切裂在上一行的 `}` 上。
-- **右侧全局差异概览标尺**、**折叠未变更代码块**以及 **Darcula 暗色 & IntelliJ 亮色**双主题。
+- **智能差异导航与边界美化**：打开自动定位第一处差异；仅存在 0 或 1 处差异时自动禁用上/下一个按钮；纯增删块自动对齐至空行。
 
 ### 3-Way 三方合并（`git mergetool`）
-- **经典 IDEA 三栏布局**：`Local（左侧只读） | Result（中间可编辑结果） | Remote（右侧只读）`，左右两侧各配一条实时贝塞尔连接带。
+- **经典 IDEA 三栏布局**：`Local（左侧只读） | Result（中间可编辑结果） | Remote（右侧只读）`，左右两侧各配一条实时 Retina 贝塞尔连接带。
 - **魔棒一键解决非冲突变更（Resolve Non-Conflicting）**：单次原子操作自动合并全部 `LeftOnly`、`RightOnly` 和 `BothSame` 改动，只留下真正的红色冲突块供人工处理。
-- **逐块灵活决断**：支持 `>>`（采纳左侧）、`<<`（采纳右侧）、`×`（忽略），并还原 IDEA 经典的 **采纳一侧后继续追加另一侧（保留双方）** 交互，中间面板支持完整 `Cmd/Ctrl+Z` 撤销重做。
+- **逐块灵活决断**：支持 `>>`（采纳左侧）、`<<`（采纳右侧）、`×`（忽略）；采纳冲突一侧后，另一侧自动变为 IDEA 风格斜向下追加箭头（`↘`/`↙`）方便保留双方；当冲突另一侧为空/删除时，操作一侧后自动完成双侧决断并显示虚线引导线。
+- **统一撤销/重做与偏好记忆**：`Cmd/Ctrl+Z` / `Shift+Z` 原子回滚中间文本与冲突连线状态；高亮粒度、主题与字体偏好在连续多文件 `git mergetool` 任务间自动保持。
 - **完整的 `git mergetool` 退出码协议（`trustExitCode = true`）**：点击 **Apply & Finish** 写回 `$MERGED`（保留原编码与换行符）并以退出码 `0` 退出；点击 **Abort** 或直接关窗则以退出码 `1` 退出，避免 Git 误判冲突已解决。
 
-### 对比策略与语言支持
+### 选中代码提交历史 & 完整提交检视
+- **Show History for Selection**：在 Diff / Merge 任意窗格选中代码后 **右键 → Show History for Selection**（或按 `Cmd/Ctrl + Shift + H`），自动针对该侧分支/引用调用 `git log -L` 追溯这段代码的前世今生。
+- **查看当次完整提交（Full Commit）**：支持在历史弹窗内一键切换 **Full Commit**（或双击提交行），左侧列出当次提交全部改动文件（`A/M/D/R` 徽标 + `+增 -删` 统计），右侧提供全文件左右同步滚动对比与 `↑ / ↓` 变更跳转。
+
+### 字体排版、对比策略与语言支持
+- **内置 JetBrains Mono + 工具栏排版设置（`T` 按钮）**：开箱即享官方原版 **JetBrains Mono**（SIL OFL 1.1），并支持切换预设字体、输入任意本机已装字体（如 `Berkeley Mono`、`Maple Mono`）、调节字号（`10px–22px`）及开关编程连字（`=> != ===`）。
 - **空白策略**：`Do not ignore` / `Trim whitespaces` / `Ignore whitespaces` / `Ignore whitespaces & empty`。
 - **高亮粒度**：`Highlight chars (IDEA)` / `Highlight words` / `Highlight lines` / `Do not highlight`。
 - **Diff 算法**：`Myers` 与 `Patience` 自由切换。
@@ -87,8 +105,9 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
 |---|---|
 | `F7` / `Alt + ↓` | 跳至下一个差异 / 未解决冲突 |
 | `Shift + F7` / `Alt + ↑` | 跳至上一个差异 / 未解决冲突 |
+| `Cmd / Ctrl + Shift + H` | 查看选中代码的 Git 提交历史 |
 | `Cmd / Ctrl + F` | 在当前面板内搜索 |
-| `Cmd / Ctrl + Z` / `Shift+Z` | 撤销 / 重做（Merge 中间结果面板） |
+| `Cmd / Ctrl + Z` / `Shift+Z` | 撤销 / 重做（Merge 中间结果与冲突状态） |
 | `Cmd / Ctrl + S` | 保存并完成合并（Merge 模式） |
 
 ## 安装方式
@@ -186,3 +205,5 @@ git mergetool
 ## 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。
+
+内置打包的 [JetBrains Mono](https://www.jetbrains.com/lp/mono/) 字体文件（`src/assets/fonts/jetbrains-mono/`）遵循 [SIL Open Font License 1.1](./src/assets/fonts/jetbrains-mono/OFL.txt) 开源协议。

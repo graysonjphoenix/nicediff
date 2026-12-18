@@ -28,6 +28,9 @@ export interface LaunchContext {
   rightDisplayPath: string | null;
   leftRevealPath: string | null;
   rightRevealPath: string | null;
+  repoRoot: string | null;
+  leftGitRef: string | null;
+  rightGitRef: string | null;
   invokedFromCli: boolean;
 }
 
@@ -128,6 +131,8 @@ export interface PaneFileState {
   path: string | null;
   displayPath?: string | null;
   revealPath?: string | null;
+  repoRoot?: string | null;
+  gitRef?: string | null;
   branchLabel?: string | null;
   title: string;
   content: string;
@@ -137,4 +142,69 @@ export interface PaneFileState {
   isBinary: boolean;
   readonly: boolean;
   mtimeMs: number | null;
+}
+
+export interface SelectionHistoryRequest {
+  filePath: string;
+  repoRoot?: string | null;
+  relPath?: string | null;
+  gitRef?: string | null;
+  startLine: number;
+  endLine: number;
+  limit?: number;
+}
+
+export interface SelectionHistoryEntry {
+  hash: string;
+  shortHash: string;
+  author: string;
+  dateIso: string;
+  relativeDate: string;
+  subject: string;
+  body: string;
+  oldSnippet: string;
+  newSnippet: string;
+  rawPatch: string;
+}
+
+export interface SelectionHistoryResult {
+  repoRoot: string;
+  relPath: string;
+  gitRef: string;
+  startLine: number;
+  endLine: number;
+  entries: SelectionHistoryEntry[];
+  hasMore: boolean;
+}
+
+export interface CommitFileChange {
+  status: string;
+  path: string;
+  oldPath: string | null;
+  additions: number | null;
+  deletions: number | null;
+  isBinary: boolean;
+}
+
+export interface CommitDetails {
+  hash: string;
+  shortHash: string;
+  author: string;
+  authorEmail: string;
+  dateIso: string;
+  relativeDate: string;
+  subject: string;
+  body: string;
+  parents: string[];
+  files: CommitFileChange[];
+}
+
+export interface CommitFileDiff {
+  path: string;
+  oldPath: string | null;
+  status: string;
+  oldContent: string;
+  newContent: string;
+  rawPatch: string;
+  isBinary: boolean;
 }

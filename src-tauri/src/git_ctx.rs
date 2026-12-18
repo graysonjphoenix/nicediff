@@ -1,7 +1,85 @@
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
 
 use crate::cli::{LaunchContext, LaunchMode};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionHistoryRequest {
+    pub file_path: String,
+    pub repo_root: Option<String>,
+    pub rel_path: Option<String>,
+    pub git_ref: Option<String>,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionHistoryEntry {
+    pub hash: String,
+    pub short_hash: String,
+    pub author: String,
+    pub date_iso: String,
+    pub relative_date: String,
+    pub subject: String,
+    pub body: String,
+    pub old_snippet: String,
+    pub new_snippet: String,
+    pub raw_patch: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionHistoryResult {
+    pub repo_root: String,
+    pub rel_path: String,
+    pub git_ref: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub entries: Vec<SelectionHistoryEntry>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitFileChange {
+    pub status: String,
+    pub path: String,
+    pub old_path: Option<String>,
+    pub additions: Option<usize>,
+    pub deletions: Option<usize>,
+    pub is_binary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetails {
+    pub hash: String,
+    pub short_hash: String,
+    pub author: String,
+    pub author_email: String,
+    pub date_iso: String,
+    pub relative_date: String,
+    pub subject: String,
+    pub body: String,
+    pub parents: Vec<String>,
+    pub files: Vec<CommitFileChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitFileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: String,
+    pub old_content: String,
+    pub new_content: String,
+    pub raw_patch: String,
+    pub is_binary: bool,
+}
 
 fn is_git_temp_path(path: &str) -> bool {
     let lower = path.to_lowercase();
@@ -297,12 +375,21 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
     let Some(repo_root) = find_repo_root(left_ref, right_ref, out_ref) else {
         return;
     };
+    ctx.repo_root = Some(repo_root.to_string_lossy().to_string());
     let current_branch = get_current_branch(&repo_root);
 
     match ctx.mode {
         LaunchMode::ThreeWay => {
             let rel_path = out_ref.and_then(|p| repo_relative_path(&repo_root, p));
             let incoming = get_merge_incoming_branch(&repo_root);
+
+            ctx.left_git_ref = Some("HEAD".to_string());
+            ctx.right_git_ref =
+                if run_git(&repo_root, &["rev-parse", "--verify", "MERGE_HEAD"]).is_some() {
+                    Some("MERGE_HEAD".to_string())
+                } else {
+                    incoming.clone().or_else(|| Some("HEAD".to_string()))
+                };
 
             if ctx.left_branch.is_none() {
                 ctx.left_branch = current_branch
@@ -346,60 +433,86 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
             let parsed_cmd =
                 find_ancestor_difftool_cmdline().and_then(|cmd| parse_difftool_cmdline(&cmd));
 
-            let (mut left_label, mut right_label) = match parsed_cmd {
-                Some((Some(l_ref), Some(r_ref), _)) => (Some(l_ref), Some(r_ref)),
-                Some((Some(l_ref), None, is_cached)) => {
-                    let r = if is_cached {
-                        current_branch
+            let (mut left_label, mut right_label, mut left_git_ref, mut right_git_ref) =
+                match parsed_cmd {
+                    Some((Some(l_ref), Some(r_ref), _)) => (
+                        Some(l_ref.clone()),
+                        Some(r_ref.clone()),
+                        Some(l_ref),
+                        Some(r_ref),
+                    ),
+                    Some((Some(l_ref), None, is_cached)) => {
+                        let r = if is_cached {
+                            current_branch
+                                .clone()
+                                .map(|b| format!("{} (Staged)", b))
+                                .or_else(|| Some("Staged".to_string()))
+                        } else if right_is_temp {
+                            current_branch.clone()
+                        } else {
+                            current_branch
+                                .clone()
+                                .map(|b| format!("{} (Working Tree)", b))
+                                .or_else(|| Some("Working Tree".to_string()))
+                        };
+                        (
+                            Some(l_ref.clone()),
+                            r,
+                            Some(l_ref),
+                            Some("HEAD".to_string()),
+                        )
+                    }
+                    Some((None, None, is_cached)) => {
+                        let l = current_branch
                             .clone()
-                            .map(|b| format!("{} (Staged)", b))
-                            .or_else(|| Some("Staged".to_string()))
-                    } else if right_is_temp {
-                        current_branch.clone()
-                    } else {
-                        current_branch
-                            .clone()
-                            .map(|b| format!("{} (Working Tree)", b))
-                            .or_else(|| Some("Working Tree".to_string()))
-                    };
-                    (Some(l_ref), r)
-                }
-                Some((None, None, is_cached)) => {
-                    let l = current_branch
-                        .clone()
-                        .map(|b| format!("{} (HEAD)", b))
-                        .or_else(|| Some("HEAD".to_string()));
-                    let r = if is_cached {
-                        current_branch
-                            .clone()
-                            .map(|b| format!("{} (Staged)", b))
-                            .or_else(|| Some("Staged".to_string()))
-                    } else {
-                        current_branch
-                            .clone()
-                            .map(|b| format!("{} (Working Tree)", b))
-                            .or_else(|| Some("Working Tree".to_string()))
-                    };
-                    (l, r)
-                }
-                _ => (None, None),
-            };
+                            .map(|b| format!("{} (HEAD)", b))
+                            .or_else(|| Some("HEAD".to_string()));
+                        let r = if is_cached {
+                            current_branch
+                                .clone()
+                                .map(|b| format!("{} (Staged)", b))
+                                .or_else(|| Some("Staged".to_string()))
+                        } else {
+                            current_branch
+                                .clone()
+                                .map(|b| format!("{} (Working Tree)", b))
+                                .or_else(|| Some("Working Tree".to_string()))
+                        };
+                        (l, r, Some("HEAD".to_string()), Some("HEAD".to_string()))
+                    }
+                    _ => (None, None, None, None),
+                };
 
             // Fallback via Git blob SHA matching (works even without `ps`, e.g. Windows)
             if left_label.is_none() && left_is_temp {
                 if let (Some(lp), Some(rel)) = (left_ref, rel_path.as_deref()) {
-                    left_label = detect_branch_by_blob_hash(&repo_root, lp, rel);
+                    if let Some(detected) = detect_branch_by_blob_hash(&repo_root, lp, rel) {
+                        let ref_token = detected
+                            .strip_suffix(" (HEAD)")
+                            .unwrap_or(&detected)
+                            .to_string();
+                        left_git_ref = Some(ref_token);
+                        left_label = Some(detected);
+                    }
                 }
             }
             if right_label.is_none() {
                 if right_is_temp {
                     if let (Some(rp), Some(rel)) = (right_ref, rel_path.as_deref()) {
-                        right_label = detect_branch_by_blob_hash(&repo_root, rp, rel);
+                        if let Some(detected) = detect_branch_by_blob_hash(&repo_root, rp, rel) {
+                            let ref_token = detected
+                                .strip_suffix(" (HEAD)")
+                                .unwrap_or(&detected)
+                                .to_string();
+                            right_git_ref = Some(ref_token);
+                            right_label = Some(detected);
+                        }
                     }
                 } else if left_is_temp || from_git_env {
                     right_label = current_branch
                         .clone()
                         .map(|b| format!("{} (Working Tree)", b));
+                    right_git_ref = Some("HEAD".to_string());
                 }
             }
 
@@ -408,6 +521,12 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
             }
             if ctx.right_branch.is_none() {
                 ctx.right_branch = right_label;
+            }
+            if ctx.left_git_ref.is_none() {
+                ctx.left_git_ref = left_git_ref.or_else(|| Some("HEAD".to_string()));
+            }
+            if ctx.right_git_ref.is_none() {
+                ctx.right_git_ref = right_git_ref.or_else(|| Some("HEAD".to_string()));
             }
 
             if let Some(ref rel) = rel_path {
@@ -424,6 +543,461 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
         }
         LaunchMode::Empty => {}
     }
+}
+
+const COMMIT_MARKER: &str = "===NICEDIFF_COMMIT===";
+const BODY_MARKER: &str = "===NICEDIFF_BODY===";
+const PATCH_MARKER: &str = "===NICEDIFF_PATCH===";
+
+fn extract_before_after_from_patch(raw_patch: &str) -> (String, String) {
+    let mut old_lines: Vec<&str> = Vec::new();
+    let mut new_lines: Vec<&str> = Vec::new();
+    let mut in_hunk = false;
+
+    for line in raw_patch.lines() {
+        if line.starts_with("@@") {
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        if line.starts_with("\\ No newline at end of file") {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('-') {
+            old_lines.push(rest);
+        } else if let Some(rest) = line.strip_prefix('+') {
+            new_lines.push(rest);
+        } else if let Some(rest) = line.strip_prefix(' ') {
+            old_lines.push(rest);
+            new_lines.push(rest);
+        }
+    }
+
+    (old_lines.join("\n"), new_lines.join("\n"))
+}
+
+pub fn parse_selection_history_output(raw: &str) -> Vec<SelectionHistoryEntry> {
+    let mut entries = Vec::new();
+    for block in raw.split(COMMIT_MARKER) {
+        let trimmed = block.trim_start_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((header_part, rest)) = trimmed.split_once(BODY_MARKER) else {
+            continue;
+        };
+        let header_lines: Vec<&str> = header_part.lines().collect();
+        if header_lines.len() < 6 {
+            continue;
+        }
+        let hash = header_lines[0].trim().to_string();
+        let short_hash = header_lines[1].trim().to_string();
+        let author = header_lines[2].trim().to_string();
+        let date_iso = header_lines[3].trim().to_string();
+        let relative_date = header_lines[4].trim().to_string();
+        let subject = header_lines[5].trim().to_string();
+
+        let (body_part, patch_part) = rest.split_once(PATCH_MARKER).unwrap_or((rest, ""));
+
+        let body = body_part.trim().to_string();
+        let raw_patch = patch_part.trim().to_string();
+        let (old_snippet, new_snippet) = extract_before_after_from_patch(&raw_patch);
+
+        entries.push(SelectionHistoryEntry {
+            hash,
+            short_hash,
+            author,
+            date_iso,
+            relative_date,
+            subject,
+            body,
+            old_snippet,
+            new_snippet,
+            raw_patch,
+        });
+    }
+    entries
+}
+
+/// Runs `git log -L <start>,<end>:<rel_path> <git_ref>` to inspect the commit
+/// history of a selected line range (IntelliJ IDEA "Show History for Selection").
+pub fn query_selection_history(
+    req: SelectionHistoryRequest,
+) -> Result<SelectionHistoryResult, String> {
+    let start_line = req.start_line.max(1);
+    let end_line = req.end_line.max(start_line);
+    let limit = req.limit.unwrap_or(30).clamp(1, 200);
+
+    let repo_root = if let Some(ref root) = req.repo_root {
+        std::path::PathBuf::from(root)
+    } else {
+        let p = Path::new(&req.file_path);
+        let dir = p
+            .parent()
+            .filter(|d| d.exists())
+            .ok_or_else(|| "File is not inside an existing directory.".to_string())?;
+        let root_str = run_git(dir, &["rev-parse", "--show-toplevel"])
+            .ok_or_else(|| "This file is not inside a Git repository.".to_string())?;
+        std::path::PathBuf::from(root_str)
+    };
+
+    let rel_path = if let Some(rel) = req.rel_path.filter(|s| !s.is_empty()) {
+        rel
+    } else {
+        repo_relative_path(&repo_root, &req.file_path).ok_or_else(|| {
+            "Unable to determine repository-relative path for this file.".to_string()
+        })?
+    };
+
+    let git_ref = req
+        .git_ref
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| "HEAD".to_string());
+
+    let line_spec = format!("{},{}:{}", start_line, end_line, rel_path);
+    let format_arg = format!(
+        "--format={}%n%H%n%h%n%an%n%ad%n%ar%n%s%n{}%n%b{}",
+        COMMIT_MARKER, BODY_MARKER, PATCH_MARKER
+    );
+    let max_count = format!("-n{}", limit + 1);
+
+    let output = Command::new("git")
+        .current_dir(&repo_root)
+        .args([
+            "log",
+            &max_count,
+            &format_arg,
+            "--date=format:%Y-%m-%d %H:%M",
+            "-L",
+            &line_spec,
+            &git_ref,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke git: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if stderr.contains("has only") || stderr.contains("no such path") {
+            return Err(format!(
+                "No committed Git history found for L{}–L{} on '{}' (lines may be uncommitted local additions).",
+                start_line, end_line, git_ref
+            ));
+        }
+        return Err(if stderr.is_empty() {
+            "git log -L failed for the selected range.".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut entries = parse_selection_history_output(&stdout);
+    let has_more = entries.len() > limit;
+    if has_more {
+        entries.truncate(limit);
+    }
+
+    Ok(SelectionHistoryResult {
+        repo_root: repo_root.to_string_lossy().to_string(),
+        rel_path,
+        git_ref,
+        start_line,
+        end_line,
+        entries,
+        has_more,
+    })
+}
+
+fn parse_z_name_status(bytes: &[u8]) -> Vec<(String, String, Option<String>)> {
+    let tokens: Vec<String> = bytes
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).to_string())
+        .collect();
+
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let raw_status = &tokens[i];
+        let code = raw_status.chars().next().unwrap_or('M').to_string();
+        if (code == "R" || code == "C") && i + 2 < tokens.len() {
+            let old_path = tokens[i + 1].clone();
+            let new_path = tokens[i + 2].clone();
+            out.push((code, new_path, Some(old_path)));
+            i += 3;
+        } else if i + 1 < tokens.len() {
+            let path = tokens[i + 1].clone();
+            out.push((code, path, None));
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn parse_z_numstat(
+    bytes: &[u8],
+) -> std::collections::HashMap<String, (Option<usize>, Option<usize>, bool)> {
+    let mut map = std::collections::HashMap::new();
+    let tokens: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if tok.is_empty() {
+            i += 1;
+            continue;
+        }
+        let s = String::from_utf8_lossy(tok);
+        let parts: Vec<&str> = s.splitn(3, '\t').collect();
+        if parts.len() < 3 {
+            i += 1;
+            continue;
+        }
+        let is_binary = parts[0] == "-" || parts[1] == "-";
+        let additions = parts[0].parse::<usize>().ok();
+        let deletions = parts[1].parse::<usize>().ok();
+
+        if parts[2].is_empty() {
+            // Rename/copy entry: followed by old_path\0new_path\0
+            if i + 2 < tokens.len() {
+                let new_path = String::from_utf8_lossy(tokens[i + 2]).to_string();
+                map.insert(new_path, (additions, deletions, is_binary));
+                i += 3;
+            } else {
+                break;
+            }
+        } else {
+            map.insert(parts[2].to_string(), (additions, deletions, is_binary));
+            i += 1;
+        }
+    }
+    map
+}
+
+/// Fetches full metadata and the complete list of affected files for a commit.
+pub fn query_commit_details(
+    repo_root: String,
+    commit_hash: String,
+) -> Result<CommitDetails, String> {
+    let root = Path::new(&repo_root);
+    let format_arg = format!(
+        "--format=%H%n%h%n%an%n%ae%n%ad%n%ar%n%P%n%s%n{}%n%b",
+        BODY_MARKER
+    );
+    let meta_out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "show",
+            "--no-patch",
+            "--date=format:%Y-%m-%d %H:%M",
+            &format_arg,
+            &commit_hash,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke git: {}", e))?;
+
+    if !meta_out.status.success() {
+        let stderr = String::from_utf8_lossy(&meta_out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("Failed to load commit '{}'.", commit_hash)
+        } else {
+            stderr
+        });
+    }
+
+    let meta_str = String::from_utf8_lossy(&meta_out.stdout);
+    let (header_part, body_part) = meta_str
+        .split_once(BODY_MARKER)
+        .unwrap_or((meta_str.as_ref(), ""));
+    let lines: Vec<&str> = header_part.lines().collect();
+    if lines.len() < 8 {
+        return Err("Unexpected git commit header format.".to_string());
+    }
+
+    let hash = lines[0].trim().to_string();
+    let short_hash = lines[1].trim().to_string();
+    let author = lines[2].trim().to_string();
+    let author_email = lines[3].trim().to_string();
+    let date_iso = lines[4].trim().to_string();
+    let relative_date = lines[5].trim().to_string();
+    let parents: Vec<String> = lines[6].split_whitespace().map(|s| s.to_string()).collect();
+    let subject = lines[7].trim().to_string();
+    let body = body_part.trim().to_string();
+
+    let status_out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "diff-tree",
+            "--no-commit-id",
+            "-r",
+            "--root",
+            "-M",
+            "--first-parent",
+            "-z",
+            "--name-status",
+            &hash,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to list commit files: {}", e))?;
+
+    let numstat_out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "diff-tree",
+            "--no-commit-id",
+            "-r",
+            "--root",
+            "-M",
+            "--first-parent",
+            "-z",
+            "--numstat",
+            &hash,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to compute commit diff stats: {}", e))?;
+
+    let stats_map = if numstat_out.status.success() {
+        parse_z_numstat(&numstat_out.stdout)
+    } else {
+        std::collections::HashMap::new()
+    };
+
+    let files = if status_out.status.success() {
+        parse_z_name_status(&status_out.stdout)
+            .into_iter()
+            .map(|(status, path, old_path)| {
+                let (additions, deletions, is_binary) =
+                    stats_map.get(&path).copied().unwrap_or((None, None, false));
+                CommitFileChange {
+                    status,
+                    path,
+                    old_path,
+                    additions,
+                    deletions,
+                    is_binary,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    Ok(CommitDetails {
+        hash,
+        short_hash,
+        author,
+        author_email,
+        date_iso,
+        relative_date,
+        subject,
+        body,
+        parents,
+        files,
+    })
+}
+
+fn read_git_blob_text(root: &Path, spec: &str) -> (String, bool) {
+    let Ok(out) = Command::new("git")
+        .current_dir(root)
+        .args(["show", spec])
+        .output()
+    else {
+        return (String::new(), false);
+    };
+    if !out.status.success() {
+        return (String::new(), false);
+    }
+    let bytes = &out.stdout;
+    // Detect binary (NUL byte in first 8KB) or guard against huge files (> 2 MiB)
+    let sample_len = bytes.len().min(8192);
+    if bytes[..sample_len].contains(&0) || bytes.len() > 2 * 1024 * 1024 {
+        return (String::new(), true);
+    }
+    let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+    (text, false)
+}
+
+/// Fetches the full before/after file content and unified patch for one file in a commit.
+pub fn query_commit_file_diff(
+    repo_root: String,
+    commit_hash: String,
+    path: String,
+    old_path: Option<String>,
+    status: String,
+) -> Result<CommitFileDiff, String> {
+    let root = Path::new(&repo_root);
+    let parent_ref = format!("{}^1", commit_hash);
+    let has_parent = run_git(root, &["rev-parse", "--verify", &parent_ref]).is_some();
+
+    let (old_content, old_bin) = if status != "A" && has_parent {
+        let src_path = old_path.as_deref().unwrap_or(&path);
+        let spec = format!("{}:{}", parent_ref, src_path);
+        read_git_blob_text(root, &spec)
+    } else {
+        (String::new(), false)
+    };
+
+    let (new_content, new_bin) = if status != "D" {
+        let spec = format!("{}:{}", commit_hash, path);
+        read_git_blob_text(root, &spec)
+    } else {
+        (String::new(), false)
+    };
+
+    let is_binary = old_bin || new_bin;
+
+    let raw_patch = if is_binary {
+        format!("Binary file or file too large to preview inline: {}", path)
+    } else {
+        let mut args: Vec<String> = vec!["-c".into(), "core.quotePath=false".into()];
+        if has_parent {
+            args.extend([
+                "diff".into(),
+                "-M".into(),
+                parent_ref,
+                commit_hash.clone(),
+                "--".into(),
+            ]);
+            if let Some(ref op) = old_path {
+                args.push(op.clone());
+            }
+            args.push(path.clone());
+        } else {
+            args.extend([
+                "show".into(),
+                "--format=".into(),
+                "--root".into(),
+                commit_hash.clone(),
+                "--".into(),
+                path.clone(),
+            ]);
+        }
+        Command::new("git")
+            .current_dir(root)
+            .args(&args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+
+    Ok(CommitFileDiff {
+        path,
+        old_path,
+        status,
+        old_content,
+        new_content,
+        raw_patch,
+        is_binary,
+    })
 }
 
 #[cfg(test)]
@@ -456,5 +1030,110 @@ mod tests {
             extract_quoted_branch_name("Merge branch 'feature/login' into master"),
             Some("feature/login".into())
         );
+    }
+
+    #[test]
+    fn test_parse_selection_history_output() {
+        let sample = format!(
+            "{}\nabcdef1234567890\nabcdef1\nAlice\n2026-12-17 10:00\n2 hours ago\nfeat: update timeout\n{}\nExtended body\n{}\ndiff --git a/app.rs b/app.rs\n--- a/app.rs\n+++ b/app.rs\n@@ -1,3 +1,3 @@\n fn main() {{\n-    let t = 3;\n+    let t = 5;\n }}\n",
+            COMMIT_MARKER, BODY_MARKER, PATCH_MARKER
+        );
+        let parsed = parse_selection_history_output(&sample);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].short_hash, "abcdef1");
+        assert_eq!(parsed[0].author, "Alice");
+        assert_eq!(parsed[0].subject, "feat: update timeout");
+        assert_eq!(parsed[0].body, "Extended body");
+        assert_eq!(parsed[0].old_snippet, "fn main() {\n    let t = 3;\n}");
+        assert_eq!(parsed[0].new_snippet, "fn main() {\n    let t = 5;\n}");
+    }
+
+    #[test]
+    fn test_query_selection_history_real_git_repo() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("nice_diff_hist_test_{}", unique));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&tmp)
+                .env("GIT_AUTHOR_NAME", "Tester")
+                .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+                .env("GIT_COMMITTER_NAME", "Tester")
+                .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        git(&["init", "-b", "main"]);
+        let file = tmp.join("demo.txt");
+        std::fs::write(&file, "line1\nline2 v1\nline3\n").unwrap();
+        git(&["add", "demo.txt"]);
+        git(&["commit", "-m", "initial commit"]);
+
+        std::fs::write(&file, "line1\nline2 v2\nline3\n").unwrap();
+        git(&["add", "demo.txt"]);
+        git(&["commit", "-m", "update line2 to v2", "-m", "details body"]);
+
+        let res = query_selection_history(SelectionHistoryRequest {
+            file_path: file.to_string_lossy().to_string(),
+            repo_root: None,
+            rel_path: None,
+            git_ref: None,
+            start_line: 2,
+            end_line: 2,
+            limit: Some(10),
+        })
+        .expect("query_selection_history should succeed");
+
+        assert_eq!(res.rel_path, "demo.txt");
+        assert_eq!(res.git_ref, "HEAD");
+        assert!(!res.has_more);
+        assert_eq!(res.entries.len(), 2);
+        assert_eq!(res.entries[0].subject, "update line2 to v2");
+        assert_eq!(res.entries[0].body, "details body");
+        assert_eq!(res.entries[0].old_snippet, "line2 v1");
+        assert_eq!(res.entries[0].new_snippet, "line2 v2");
+        assert_eq!(res.entries[1].subject, "initial commit");
+        assert_eq!(res.entries[1].old_snippet, "");
+        assert_eq!(res.entries[1].new_snippet, "line2 v1");
+
+        // Also test full commit details and commit file diff
+        let commit_hash = res.entries[0].hash.clone();
+        let details = query_commit_details(res.repo_root.clone(), commit_hash.clone())
+            .expect("query_commit_details should succeed");
+        assert_eq!(details.subject, "update line2 to v2");
+        assert_eq!(details.body, "details body");
+        assert_eq!(details.files.len(), 1);
+        assert_eq!(details.files[0].status, "M");
+        assert_eq!(details.files[0].path, "demo.txt");
+        assert_eq!(details.files[0].additions, Some(1));
+        assert_eq!(details.files[0].deletions, Some(1));
+
+        let file_diff = query_commit_file_diff(
+            res.repo_root.clone(),
+            commit_hash,
+            "demo.txt".into(),
+            None,
+            "M".into(),
+        )
+        .expect("query_commit_file_diff should succeed");
+        assert!(!file_diff.is_binary);
+        assert_eq!(file_diff.old_content, "line1\nline2 v1\nline3\n");
+        assert_eq!(file_diff.new_content, "line1\nline2 v2\nline3\n");
+        assert!(file_diff.raw_patch.contains("-line2 v1"));
+        assert!(file_diff.raw_patch.contains("+line2 v2"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
