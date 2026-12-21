@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Copy, FolderSearch, History } from "lucide-react";
+import { Copy, FileClock, FolderSearch, History, SearchCode } from "lucide-react";
 
 export interface EditorContextMenuState {
   x: number;
@@ -10,6 +10,8 @@ export interface EditorContextMenuState {
   canShowHistory: boolean;
   revealPath: string | null;
   onShowHistory: () => void;
+  onShowFileHistory?: () => void;
+  onSearchCodeHistory?: () => void;
   onReveal: () => void;
 }
 
@@ -62,20 +64,52 @@ export function EditorContextMenu({ menu, onClose }: EditorContextMenuProps) {
       onMouseDown={(e) => e.stopPropagation()}
     >
       {menu.canShowHistory && (
-        <button
-          type="button"
-          className="context-menu-item"
-          onClick={() => {
-            onClose();
-            menu.onShowHistory();
-          }}
-        >
-          <span className="context-menu-label">
-            <History size={13} />
-            Show History for Selection ({lineRange})
-          </span>
-          <span className="context-menu-kbd">⇧⌘H</span>
-        </button>
+        <>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              onClose();
+              menu.onShowHistory();
+            }}
+          >
+            <span className="context-menu-label">
+              <History size={13} />
+              Show History for Selection ({lineRange})
+            </span>
+            <span className="context-menu-kbd">⇧⌘H</span>
+          </button>
+          {menu.onShowFileHistory && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                onClose();
+                menu.onShowFileHistory?.();
+              }}
+            >
+              <span className="context-menu-label">
+                <FileClock size={13} />
+                Show File History (All Commits)
+              </span>
+            </button>
+          )}
+          {menu.onSearchCodeHistory && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                onClose();
+                menu.onSearchCodeHistory?.();
+              }}
+            >
+              <span className="context-menu-label">
+                <SearchCode size={13} />
+                Search Code History (git log -S)
+              </span>
+            </button>
+          )}
+        </>
       )}
 
       <button

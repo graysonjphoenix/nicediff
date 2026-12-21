@@ -249,7 +249,13 @@ export function DiffWorkspace({
   const noopSave = useCallback(() => {}, []);
 
   const triggerHistoryForPane = useCallback(
-    (file: PaneFileState, startLine: number, endLine: number) => {
+    (
+      file: PaneFileState,
+      startLine: number,
+      endLine: number,
+      selectedText = "",
+      queryMode: "lines" | "file" | "search" = "lines"
+    ) => {
       const targetPath = file.revealPath ?? file.path;
       if (!targetPath) return;
       onShowSelectionHistory({
@@ -259,8 +265,11 @@ export function DiffWorkspace({
         gitRef: file.gitRef,
         startLine,
         endLine,
+        currentContent: file.content,
+        selectedText,
         displayName: file.title,
         branchLabel: file.branchLabel,
+        initialQueryMode: queryMode,
       });
     },
     [onShowSelectionHistory]
@@ -278,7 +287,29 @@ export function DiffWorkspace({
         canShowHistory: Boolean(targetPath),
         revealPath: targetPath,
         onShowHistory: () =>
-          triggerHistoryForPane(file, payload.startLine, payload.endLine),
+          triggerHistoryForPane(
+            file,
+            payload.startLine,
+            payload.endLine,
+            payload.selectedText,
+            "lines"
+          ),
+        onShowFileHistory: () =>
+          triggerHistoryForPane(
+            file,
+            payload.startLine,
+            payload.endLine,
+            payload.selectedText,
+            "file"
+          ),
+        onSearchCodeHistory: () =>
+          triggerHistoryForPane(
+            file,
+            payload.startLine,
+            payload.endLine,
+            payload.selectedText,
+            "search"
+          ),
         onReveal: () => {
           if (targetPath) void revealInFolder(targetPath);
         },
@@ -464,8 +495,8 @@ export function DiffWorkspace({
               onUserInteract={() => markUserScrollOwner("left")}
               onSaveShortcut={noopSave}
               onContextMenu={(p) => openContextMenuForPane(leftFile, p)}
-              onHistoryShortcut={({ startLine, endLine }) =>
-                triggerHistoryForPane(leftFile, startLine, endLine)
+              onHistoryShortcut={({ startLine, endLine, selectedText }) =>
+                triggerHistoryForPane(leftFile, startLine, endLine, selectedText, "lines")
               }
             />
 
@@ -499,8 +530,8 @@ export function DiffWorkspace({
               onUserInteract={() => markUserScrollOwner("right")}
               onSaveShortcut={noopSave}
               onContextMenu={(p) => openContextMenuForPane(rightFile, p)}
-              onHistoryShortcut={({ startLine, endLine }) =>
-                triggerHistoryForPane(rightFile, startLine, endLine)
+              onHistoryShortcut={({ startLine, endLine, selectedText }) =>
+                triggerHistoryForPane(rightFile, startLine, endLine, selectedText, "lines")
               }
             />
           </>

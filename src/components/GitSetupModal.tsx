@@ -48,6 +48,11 @@ nice-diff path/to/old.ts path/to/new.ts
 # Three-way merge (Local | Result | Remote)
 nice-diff merge local.ts remote.ts base.ts merged.ts
 
+# Single-file Code History & Git Pickaxe (-S)
+nice-diff history src/app.ts
+nice-diff history src/app.ts:40-65
+nice-diff history src/app.ts -S "downloadDimensionDetail"
+
 # Run with Git
 git difftool
 git mergetool`;

@@ -1,12 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  CodeHistorySearchRequest,
+  CodeHistorySearchResult,
   CommitDetails,
   CommitFileDiff,
   DiffOptions,
   DiffResult,
+  FileGitInfo,
+  FileHistoryRequest,
+  FileHistoryResult,
   FilePayload,
   LaunchContext,
+  LineBlameInfo,
   MergeResult,
   SelectionHistoryRequest,
   SelectionHistoryResult,
@@ -38,6 +44,9 @@ export async function getLaunchContext(): Promise<LaunchContext> {
       repoRoot: null,
       leftGitRef: null,
       rightGitRef: null,
+      historyStartLine: null,
+      historyEndLine: null,
+      historySearchQuery: null,
       invokedFromCli: false,
     };
   }
@@ -115,6 +124,39 @@ export async function getSelectionHistory(
   return invoke<SelectionHistoryResult>("get_selection_history", { request });
 }
 
+export async function getFileHistory(
+  request: FileHistoryRequest
+): Promise<FileHistoryResult> {
+  if (!isTauriRuntime()) {
+    const demo = buildBrowserDemoSelectionHistory({
+      filePath: request.filePath,
+      relPath: request.relPath,
+      gitRef: request.gitRef,
+      startLine: 1,
+      endLine: 1,
+    });
+    return {
+      repoRoot: demo.repoRoot,
+      relPath: demo.relPath,
+      gitRef: demo.gitRef,
+      hasMore: false,
+      entries: demo.entries.map((e, i) => ({
+        hash: e.hash,
+        shortHash: e.shortHash,
+        author: e.author,
+        dateIso: e.dateIso,
+        relativeDate: e.relativeDate,
+        subject: e.subject,
+        body: e.body,
+        status: i === demo.entries.length - 1 ? "A" : "M",
+        pathAtCommit: demo.relPath,
+        oldPath: null,
+      })),
+    };
+  }
+  return invoke<FileHistoryResult>("get_file_history", { request });
+}
+
 export async function getCommitDetails(
   repoRoot: string,
   commitHash: string
@@ -144,6 +186,79 @@ export async function getCommitFileDiff(
   });
 }
 
+export async function searchCodeHistory(
+  request: CodeHistorySearchRequest
+): Promise<CodeHistorySearchResult> {
+  if (!isTauriRuntime()) {
+    const demo = buildBrowserDemoSelectionHistory({
+      filePath: request.filePath ?? "/workspace/nicediff-demo/src/core/task_runner.ts",
+      relPath: request.relPath ?? "src/core/task_runner.ts",
+      gitRef: request.gitRef ?? "HEAD",
+      startLine: 11,
+      endLine: 18,
+    });
+    return {
+      repoRoot: demo.repoRoot,
+      relPath: demo.relPath,
+      gitRef: demo.gitRef,
+      query: request.query,
+      scope: request.scope,
+      entries: demo.entries,
+      hasMore: false,
+    };
+  }
+  return invoke<CodeHistorySearchResult>("search_code_history", { request });
+}
+
+export async function getFileGitInfo(filePath: string): Promise<FileGitInfo> {
+  if (!isTauriRuntime()) {
+    return {
+      repoRoot: "/workspace/nicediff-demo",
+      relPath: "src/core/task_runner.ts",
+      currentBranch: "main",
+      branches: ["main", "feature/sync-engine"],
+    };
+  }
+  return invoke<FileGitInfo>("get_file_git_info", { filePath });
+}
+
+export async function getGitFileAtRef(
+  repoRoot: string,
+  gitRef: string,
+  relPath: string
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("Git file lookup requires the Nice Diff desktop runtime.");
+  }
+  return invoke<string>("get_git_file_at_ref", { repoRoot, gitRef, relPath });
+}
+
+export async function getLineBlame(
+  repoRoot: string,
+  relPath: string,
+  gitRef: string | null,
+  line: number,
+  currentContent?: string | null
+): Promise<LineBlameInfo | null> {
+  if (!isTauriRuntime()) {
+    return {
+      hash: "b7298edd4a9c210e5f83a11c7d42e09b1a5f6c31",
+      shortHash: "b7298ed",
+      author: "Grayson",
+      dateIso: "2026-12-18 09:20",
+      summary: "feat(sync): switch scheduler to exponential backoff and chars highlight",
+      mappedLine: line,
+    };
+  }
+  return invoke<LineBlameInfo | null>("get_line_blame", {
+    repoRoot,
+    relPath,
+    gitRef,
+    line,
+    currentContent: currentContent ?? null,
+  });
+}
+
 function buildBrowserDemoSelectionHistory(
   request: SelectionHistoryRequest
 ): SelectionHistoryResult {
@@ -153,6 +268,9 @@ function buildBrowserDemoSelectionHistory(
     gitRef: request.gitRef || "feature/sync-engine",
     startLine: request.startLine,
     endLine: request.endLine,
+    mappedStartLine: request.startLine,
+    mappedEndLine: request.endLine,
+    lineMappingNote: null,
     hasMore: false,
     entries: [
       {

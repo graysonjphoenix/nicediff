@@ -87,9 +87,11 @@ IntelliJ IDEA has one of the best code diff and 3-way merge viewers ever built �
 - **Unified Undo / Redo & Persistent Preferences**: `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z` atomically restore both Result text and chunk ribbon states; highlighting granularity, theme, and typography persist across multi-file `git mergetool` runs.
 - **Git Exit-Code Contract (`trustExitCode = true`)**: clicking **Apply & Finish** writes `$MERGED` (preserving encoding & line endings) and exits `0`; clicking **Abort** or closing the window exits `1` so Git never silently marks unresolved conflicts as merged.
 
-### Git Selection History & Full Commit Inspector
-- **Show History for Selection**: select any lines in any Diff or Merge pane and **Right-Click → Show History for Selection** (or press `Cmd/Ctrl + Shift + H`) to trace `git log -L` commits for that exact branch/ref (`HEAD`, `<branch>`, or `MERGE_HEAD`).
-- **Full Commit Mode**: toggle **Full Commit** (or double-click a commit row) to browse every file changed in that commit (`A/M/D/R` status badges + `+add -del` stats) with synchronized Side-by-Side / Unified diff and `↑` / `↓` change navigation.
+### Standalone File History, Selection History & Full Commit Inspector
+- **Standalone Single-File History Workspace (`nice-diff history`)**: Open any Git-tracked file directly from CLI (`nice-diff history <file>`, `nice-diff history <file>:40-65`, `nice-diff history <file> -S "snippet"`), Welcome screen, or single-file drag-and-drop — featuring a unified full-window 4-tab layout (`File History` | `Code` | `Selection (-L)` | `Code Search (-S)`), branch/ref switcher, live line Git Blame pill, and one-click `Diff vs HEAD` / `Compare w/ Current`.
+- **Whole-File History (`git log --follow`)**: Browse all commits touching a file across renames (`A/M/R` badges), with collapsible unchanged context (`Changes Only` / `Full File`) and Retina curved Bezier connector ribbons linking compact before/after panes.
+- **Show History for Selection + Auto Line Mapping + Pickaxe (`-S`)**: Right-click any selected lines (or press `Cmd/Ctrl + Shift + H`) in Diff, Merge, or Code view to trace `git log -L` on that exact branch/ref — automatically remapping shifted working-tree lines back to `<git_ref>`, with one-click Git Pickaxe (`-S`) content search across this file or the whole repository when lines are uncommitted/moved/deleted.
+- **Full Commit Inspector & Resizable Splitters**: Toggle **Full Commit** (or double-click any commit row) to browse every changed file (`A/M/D/R` badges + `+add -del` stats), with draggable, persisted splitters between the Commit Table, Changed Files sidebar, and Ribbon Diff viewer.
 
 ### Typography, Comparison Policies & Languages
 - **Bundled JetBrains Mono + Live Typography Popover**: ships with official **JetBrains Mono** (SIL OFL 1.1) out of the box, plus a toolbar popover (`T`) to switch presets (`SF Mono`, `Menlo`, `Fira Code`, `Cascadia Code`, `Consolas`), enter **any custom locally installed font** (e.g. `Berkeley Mono`, `Maple Mono`), adjust font size (`10px–22px`), and toggle programming ligatures (`=> != ===`).
@@ -191,6 +193,11 @@ nice-diff diff a.rs b.rs --title-left "HEAD" --title-right "Working Tree"
 
 # 3-way merge
 nice-diff merge local.ts remote.ts base.ts merged.ts
+
+# Standalone Git code history (whole file, line range, or -S pickaxe search)
+nice-diff history src/app.ts
+nice-diff history src/app.ts:40-65
+nice-diff history src/app.ts -S "downloadDimensionDetail"
 
 # Git workflow
 git difftool

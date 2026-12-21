@@ -1,4 +1,12 @@
-import { FileCode2, FileText, FolderOpen, GitMerge, Sparkles, Terminal } from "lucide-react";
+import {
+  FileCode2,
+  FileText,
+  FolderOpen,
+  GitMerge,
+  History,
+  Sparkles,
+  Terminal,
+} from "lucide-react";
 
 export interface EmptyWelcomeProps {
   leftPath: string | null;
@@ -6,6 +14,7 @@ export interface EmptyWelcomeProps {
   onPickLeft: () => void;
   onPickRight: () => void;
   onCompareSelected: () => void;
+  onOpenFileHistory: () => void;
   onOpenBlankScratch: () => void;
   onLoadDemo: () => void;
   onLoadMergeDemo: () => void;
@@ -18,6 +27,7 @@ export function EmptyWelcome({
   onPickLeft,
   onPickRight,
   onCompareSelected,
+  onOpenFileHistory,
   onOpenBlankScratch,
   onLoadDemo,
   onLoadMergeDemo,
@@ -70,6 +80,16 @@ export function EmptyWelcome({
             >
               <FileCode2 size={15} />
               Compare Files
+            </button>
+
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={onOpenFileHistory}
+              title="Open a single Git-tracked file to trace commit history for any code selection or snippet"
+            >
+              <History size={14} />
+              File Code History
             </button>
 
             <button

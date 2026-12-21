@@ -87,9 +87,11 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
 - **统一撤销/重做与偏好记忆**：`Cmd/Ctrl+Z` / `Shift+Z` 原子回滚中间文本与冲突连线状态；高亮粒度、主题与字体偏好在连续多文件 `git mergetool` 任务间自动保持。
 - **完整的 `git mergetool` 退出码协议（`trustExitCode = true`）**：点击 **Apply & Finish** 写回 `$MERGED`（保留原编码与换行符）并以退出码 `0` 退出；点击 **Abort** 或直接关窗则以退出码 `1` 退出，避免 Git 误判冲突已解决。
 
-### 选中代码提交历史 & 完整提交检视
-- **Show History for Selection**：在 Diff / Merge 任意窗格选中代码后 **右键 → Show History for Selection**（或按 `Cmd/Ctrl + Shift + H`），自动针对该侧分支/引用调用 `git log -L` 追溯这段代码的前世今生。
-- **查看当次完整提交（Full Commit）**：支持在历史弹窗内一键切换 **Full Commit**（或双击提交行），左侧列出当次提交全部改动文件（`A/M/D/R` 徽标 + `+增 -删` 统计），右侧提供全文件左右同步滚动对比与 `↑ / ↓` 变更跳转。
+### 独立单文件历史、选中代码历史 & 完整提交检视
+- **独立单文件代码历史工作区（`nice-diff history`）**：无需先打开对比或合并，通过命令行（`nice-diff history <file>` / `nice-diff history <file>:40-65` / `nice-diff history <file> -S "代码片段"`）、Welcome 页 **File Code History** 或直接拖入单个文件即可进入全屏一体化四页签视图（`File History` | `Code` | `Selection (-L)` | `Code Search (-S)`），支持分支切换、当前行实时 Git Blame 胶囊及一键 `Diff vs HEAD` / `Compare w/ Current` 跳转 2-Way Diff。
+- **整文件完整历史（`git log --follow`）**：追踪文件跨重命名的全部历史提交（带 `A/M/R` 徽标），默认折叠长段未改动上下文（`Changes Only` / `Full File` 一键切换），并配备与主视图一致的 **Retina 弧形贝塞尔 Ribbon 连接带**。
+- **选中行历史 + 自动行号映射 + Pickaxe（`-S`）内容反查**：在 Diff / Merge / 单文件代码视图拖选任意行后右键或按 `Cmd/Ctrl + Shift + H` 即可追溯 `git log -L`；自动将工作区编辑后的偏移行号折算回 `<git_ref>` 真实行号，遇到未提交新增或被删改移动的代码可一键切换 `-S` 按代码内容在单文件或全仓库反查。
+- **完整提交检视 & 可拖拽记忆分隔条**：一键切换 **Full Commit**（或双击提交行）浏览当次提交全部改动文件（`A/M/D/R` + `+增 -删`），上下提交列表与对比区、左侧文件栏均支持自由拖拽调整大小并自动持久化记忆（双击复位）。
 
 ### 字体排版、对比策略与语言支持
 - **内置 JetBrains Mono + 工具栏排版设置（`T` 按钮）**：开箱即享官方原版 **JetBrains Mono**（SIL OFL 1.1），并支持切换预设字体、输入任意本机已装字体（如 `Berkeley Mono`、`Maple Mono`）、调节字号（`10px–22px`）及开关编程连字（`=> != ===`）。
@@ -191,6 +193,11 @@ nice-diff diff a.rs b.rs --title-left "HEAD" --title-right "Working Tree"
 
 # 三方合并
 nice-diff merge local.ts remote.ts base.ts merged.ts
+
+# 独立查看单文件 / 选中行 / 代码片段 Git 提交历史
+nice-diff history src/app.ts
+nice-diff history src/app.ts:40-65
+nice-diff history src/app.ts -S "downloadDimensionDetail"
 
 # Git 日常工作流
 git difftool

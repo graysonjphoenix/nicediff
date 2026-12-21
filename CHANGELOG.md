@@ -5,6 +5,15 @@ All notable changes to **Nice Diff** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-12-21
+
+### Added
+- **Standalone File Code History Workspace**: Launch single-file Git history directly without opening a diff or merge first — via CLI (`nice-diff history <file>`, `nice-diff history <file>:40-65`, `nice-diff history <file> -S "query"`, or `nice-diff <file>`), the Welcome screen's **File Code History** button, or by dragging a single file onto the window. Uses a unified full-window 4-tab workspace (`File History` | `Code` | `Selection (-L)` | `Code Search (-S)`) with branch/ref switching, live current-line Git Blame pill, and one-click `Diff vs HEAD` / `Compare w/ Current` handoff into 2-Way Diff.
+- **Whole-File Commit History (`git log --follow`)**: Browse every commit that touched a file across renames with `A`/`M`/`R` status badges, lazy-loaded & cached full-file diffs, merge-commit `^2` parent fallback, and default collapsible unchanged context (`Changes Only` / `Full File` toggle + expandable `⋯ N unchanged lines ⋯` dividers).
+- **Automatic Working-Tree Line Mapping & Git Pickaxe (`-S`) Content Search**: Automatically diffs edited working-tree or merge-result buffers against `<git_ref>` to remap shifted editor line numbers before running `git log -L` (displaying an auto-mapping banner). When lines are purely uncommitted additions or deleted/moved code, switch seamlessly to `Code Search (-S)` (across **This File** or **Whole Repo**) with smart snippet pre-filling.
+- **Retina Curved Bezier Ribbons in History Diffs**: Upgraded the History & Full Commit Side-by-Side diff viewer to compact panes (zero empty placeholder voids) linked by a 36px Retina `<canvas>` cubic-Bezier ribbon gutter with anchor-mapped vertical scroll sync, 1:1 horizontal scroll sync, hairline insert/delete markers, and clickable ribbons.
+- **Draggable Resizable Splitters with Persistent Layout**: Added smooth drag-to-resize splitters between the Commit Table and Diff Pane (vertical) and between the Changed Files sidebar and Diff Pane in Full Commit mode (horizontal), with double-click reset and automatic `localStorage` persistence.
+
 ## [0.1.4] - 2026-12-18
 
 ### Added

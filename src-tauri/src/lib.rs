@@ -8,8 +8,11 @@ use diff::three_way::{compute_three_way_merge, MergeResult};
 use diff::two_way::{compute_two_way_diff, DiffOptions, DiffResult};
 use fs_ops::{read_file_payload, reveal_in_file_manager, write_file_content, FilePayload};
 use git_ctx::{
-    query_commit_details, query_commit_file_diff, query_selection_history, CommitDetails,
-    CommitFileDiff, SelectionHistoryRequest, SelectionHistoryResult,
+    query_code_history_search, query_commit_details, query_commit_file_diff, query_file_git_info,
+    query_file_history, query_git_file_at_ref, query_line_blame, query_selection_history,
+    CodeHistorySearchRequest, CodeHistorySearchResult, CommitDetails, CommitFileDiff, FileGitInfo,
+    FileHistoryRequest, FileHistoryResult, LineBlameInfo, SelectionHistoryRequest,
+    SelectionHistoryResult,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -85,6 +88,43 @@ fn get_commit_file_diff(
 }
 
 #[tauri::command]
+fn search_code_history(
+    request: CodeHistorySearchRequest,
+) -> Result<CodeHistorySearchResult, String> {
+    query_code_history_search(request)
+}
+
+#[tauri::command]
+fn get_file_history(request: FileHistoryRequest) -> Result<FileHistoryResult, String> {
+    query_file_history(request)
+}
+
+#[tauri::command]
+fn get_file_git_info(file_path: String) -> Result<FileGitInfo, String> {
+    query_file_git_info(file_path)
+}
+
+#[tauri::command]
+fn get_git_file_at_ref(
+    repo_root: String,
+    git_ref: String,
+    rel_path: String,
+) -> Result<String, String> {
+    query_git_file_at_ref(repo_root, git_ref, rel_path)
+}
+
+#[tauri::command]
+fn get_line_blame(
+    repo_root: String,
+    rel_path: String,
+    git_ref: Option<String>,
+    line: usize,
+    current_content: Option<String>,
+) -> Result<Option<LineBlameInfo>, String> {
+    query_line_blame(repo_root, rel_path, git_ref, line, current_content)
+}
+
+#[tauri::command]
 fn get_executable_path() -> String {
     std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
@@ -120,8 +160,13 @@ pub fn run() {
             exit_app,
             reveal_in_folder,
             get_selection_history,
+            get_file_history,
             get_commit_details,
             get_commit_file_diff,
+            search_code_history,
+            get_file_git_info,
+            get_git_file_at_ref,
+            get_line_blame,
             get_executable_path
         ])
         .build(tauri::generate_context!())

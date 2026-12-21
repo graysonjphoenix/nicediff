@@ -916,11 +916,19 @@ export function MergeWorkspace({
     (
       pane: "local" | "center" | "remote",
       startLine: number,
-      endLine: number
+      endLine: number,
+      selectedText = "",
+      queryMode: "lines" | "file" | "search" = "lines"
     ) => {
       const file = pane === "remote" ? remoteFile : localFile;
       const targetPath = file.revealPath ?? outputPath ?? file.path;
       if (!targetPath) return;
+      const currentContent =
+        pane === "center"
+          ? latestContentRef.current
+          : pane === "remote"
+            ? remoteFile.content
+            : localFile.content;
       onShowSelectionHistory({
         filePath: targetPath,
         repoRoot: file.repoRoot,
@@ -928,11 +936,14 @@ export function MergeWorkspace({
         gitRef: file.gitRef ?? (pane === "remote" ? "MERGE_HEAD" : "HEAD"),
         startLine,
         endLine,
+        currentContent,
+        selectedText,
         displayName: file.title,
         branchLabel:
           pane === "center"
             ? localFile.branchLabel ?? "HEAD"
             : file.branchLabel,
+        initialQueryMode: queryMode,
       });
     },
     [localFile, remoteFile, outputPath, onShowSelectionHistory]
@@ -954,7 +965,29 @@ export function MergeWorkspace({
         canShowHistory: Boolean(targetPath),
         revealPath: targetPath,
         onShowHistory: () =>
-          triggerMergeHistory(pane, payload.startLine, payload.endLine),
+          triggerMergeHistory(
+            pane,
+            payload.startLine,
+            payload.endLine,
+            payload.selectedText,
+            "lines"
+          ),
+        onShowFileHistory: () =>
+          triggerMergeHistory(
+            pane,
+            payload.startLine,
+            payload.endLine,
+            payload.selectedText,
+            "file"
+          ),
+        onSearchCodeHistory: () =>
+          triggerMergeHistory(
+            pane,
+            payload.startLine,
+            payload.endLine,
+            payload.selectedText,
+            "search"
+          ),
         onReveal: () => {
           if (targetPath) void revealInFolder(targetPath);
         },
@@ -1278,8 +1311,8 @@ export function MergeWorkspace({
           onUserInteract={() => markUserScrollOwner("left")}
           onSaveShortcut={() => {}}
           onContextMenu={(p) => openMergeContextMenu("local", p)}
-          onHistoryShortcut={({ startLine, endLine }) =>
-            triggerMergeHistory("local", startLine, endLine)
+          onHistoryShortcut={({ startLine, endLine, selectedText }) =>
+            triggerMergeHistory("local", startLine, endLine, selectedText, "lines")
           }
         />
 
@@ -1319,8 +1352,8 @@ export function MergeWorkspace({
           onUndoShortcut={handleUndo}
           onRedoShortcut={handleRedo}
           onContextMenu={(p) => openMergeContextMenu("center", p)}
-          onHistoryShortcut={({ startLine, endLine }) =>
-            triggerMergeHistory("center", startLine, endLine)
+          onHistoryShortcut={({ startLine, endLine, selectedText }) =>
+            triggerMergeHistory("center", startLine, endLine, selectedText, "lines")
           }
         />
 
@@ -1357,8 +1390,8 @@ export function MergeWorkspace({
           onUserInteract={() => markUserScrollOwner("right")}
           onSaveShortcut={() => {}}
           onContextMenu={(p) => openMergeContextMenu("remote", p)}
-          onHistoryShortcut={({ startLine, endLine }) =>
-            triggerMergeHistory("remote", startLine, endLine)
+          onHistoryShortcut={({ startLine, endLine, selectedText }) =>
+            triggerMergeHistory("remote", startLine, endLine, selectedText, "lines")
           }
         />
 

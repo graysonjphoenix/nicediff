@@ -12,7 +12,7 @@ export type ViewMode = "side-by-side" | "unified";
 
 export type ThemeMode = "dark" | "light";
 
-export type LaunchMode = "empty" | "two_way" | "three_way";
+export type LaunchMode = "empty" | "two_way" | "three_way" | "history";
 
 export interface LaunchContext {
   mode: LaunchMode;
@@ -31,6 +31,9 @@ export interface LaunchContext {
   repoRoot: string | null;
   leftGitRef: string | null;
   rightGitRef: string | null;
+  historyStartLine: number | null;
+  historyEndLine: number | null;
+  historySearchQuery: string | null;
   invokedFromCli: boolean;
 }
 
@@ -151,6 +154,7 @@ export interface SelectionHistoryRequest {
   gitRef?: string | null;
   startLine: number;
   endLine: number;
+  currentContent?: string | null;
   limit?: number;
 }
 
@@ -173,8 +177,76 @@ export interface SelectionHistoryResult {
   gitRef: string;
   startLine: number;
   endLine: number;
+  mappedStartLine: number;
+  mappedEndLine: number;
+  lineMappingNote: string | null;
   entries: SelectionHistoryEntry[];
   hasMore: boolean;
+}
+
+export interface CodeHistorySearchRequest {
+  filePath?: string | null;
+  repoRoot?: string | null;
+  relPath?: string | null;
+  gitRef?: string | null;
+  query: string;
+  scope: "file" | "repo";
+  limit?: number;
+}
+
+export interface CodeHistorySearchResult {
+  repoRoot: string;
+  relPath: string | null;
+  gitRef: string;
+  query: string;
+  scope: "file" | "repo";
+  entries: SelectionHistoryEntry[];
+  hasMore: boolean;
+}
+
+export interface FileHistoryRequest {
+  filePath: string;
+  repoRoot?: string | null;
+  relPath?: string | null;
+  gitRef?: string | null;
+  limit?: number;
+}
+
+export interface FileHistoryEntry {
+  hash: string;
+  shortHash: string;
+  author: string;
+  dateIso: string;
+  relativeDate: string;
+  subject: string;
+  body: string;
+  status: string;
+  pathAtCommit: string;
+  oldPath: string | null;
+}
+
+export interface FileHistoryResult {
+  repoRoot: string;
+  relPath: string;
+  gitRef: string;
+  entries: FileHistoryEntry[];
+  hasMore: boolean;
+}
+
+export interface FileGitInfo {
+  repoRoot: string;
+  relPath: string;
+  currentBranch: string | null;
+  branches: string[];
+}
+
+export interface LineBlameInfo {
+  hash: string;
+  shortHash: string;
+  author: string;
+  dateIso: string;
+  summary: string;
+  mappedLine: number;
 }
 
 export interface CommitFileChange {

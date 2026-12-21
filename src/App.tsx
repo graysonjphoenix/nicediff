@@ -4,6 +4,7 @@ import {
   computeDiff,
   computeMerge,
   exitApp,
+  getGitFileAtRef,
   getLaunchContext,
   isTauriRuntime,
   pickFileDialog,
@@ -28,10 +29,15 @@ import {
 import { Toolbar } from "./components/Toolbar";
 import { DiffWorkspace } from "./components/DiffWorkspace";
 import { MergeWorkspace } from "./components/MergeWorkspace";
+import {
+  FileHistoryWorkspace,
+  type HistoryWorkspaceTab,
+} from "./components/FileHistoryWorkspace";
 import { EmptyWelcome } from "./components/EmptyWelcome";
 import { GitSetupModal } from "./components/GitSetupModal";
 import {
   SelectionHistoryModal,
+  type CompareCommitPayload,
   type SelectionHistoryModalProps,
 } from "./components/SelectionHistoryModal";
 
@@ -247,7 +253,16 @@ interface MergeSessionState {
 export function App() {
   const initialPrefs = useRef(loadUserPrefs()).current;
 
-  const [screen, setScreen] = useState<"welcome" | "diff" | "merge">("welcome");
+  const [screen, setScreen] = useState<"welcome" | "diff" | "merge" | "history">(
+    "welcome"
+  );
+  const [historyFile, setHistoryFile] = useState<PaneFileState | null>(null);
+  const [historyInitOpts, setHistoryInitOpts] = useState<{
+    tab: HistoryWorkspaceTab;
+    startLine: number;
+    endLine: number;
+    searchQuery: string;
+  }>({ tab: "file", startLine: 1, endLine: 1, searchQuery: "" });
   const [theme, setTheme] = useState<ThemeMode>(initialPrefs.theme);
   const [viewMode, setViewMode] = useState<ViewMode>(initialPrefs.viewMode);
   const [syncScroll, setSyncScroll] = useState(initialPrefs.syncScroll);
@@ -488,6 +503,57 @@ export function App() {
           return;
         }
 
+        if (ctx.mode === "history" && ctx.leftPath) {
+          const payload = await readFile(ctx.leftPath);
+          const cleanName = ctx.leftDisplayPath
+            ? ctx.leftDisplayPath.split(/[\\/]/).pop() || payload.name
+            : payload.name;
+          const fileState: PaneFileState = {
+            path: payload.path,
+            displayPath: ctx.leftDisplayPath ?? null,
+            revealPath: ctx.leftRevealPath ?? payload.path,
+            repoRoot: ctx.repoRoot ?? null,
+            gitRef: ctx.leftGitRef ?? "HEAD",
+            branchLabel: ctx.leftBranch ?? null,
+            title: cleanName,
+            content: payload.isBinary
+              ? `[Binary file: ${payload.sizeBytes} bytes — cannot display as text]`
+              : payload.content,
+            savedContent: payload.content,
+            encoding: payload.encoding,
+            lineEnding: payload.lineEnding,
+            isBinary: payload.isBinary,
+            readonly: true,
+            mtimeMs: payload.mtimeMs,
+          };
+          if (!active) return;
+          setHistoryFile(fileState);
+          if (ctx.historySearchQuery) {
+            setHistoryInitOpts({
+              tab: "search",
+              startLine: ctx.historyStartLine ?? 1,
+              endLine: ctx.historyEndLine ?? ctx.historyStartLine ?? 1,
+              searchQuery: ctx.historySearchQuery,
+            });
+          } else if (ctx.historyStartLine) {
+            setHistoryInitOpts({
+              tab: "lines",
+              startLine: ctx.historyStartLine,
+              endLine: ctx.historyEndLine ?? ctx.historyStartLine,
+              searchQuery: "",
+            });
+          } else {
+            setHistoryInitOpts({
+              tab: "file",
+              startLine: 1,
+              endLine: 1,
+              searchQuery: "",
+            });
+          }
+          setScreen("history");
+          return;
+        }
+
         if (ctx.mode === "two_way") {
           pendingAutoJumpRef.current = true;
           if (ctx.leftPath) {
@@ -544,11 +610,46 @@ export function App() {
           return;
         }
 
-        const logicalX = event.payload.position.x / (window.devicePixelRatio || 1);
-        const side: "left" | "right" =
-          logicalX < window.innerWidth / 2 ? "left" : "right";
-        loadPathIntoPane(side, paths[0]).then(() => {
-          setScreen((cur) => (cur === "diff" ? "diff" : cur));
+        // Single file dropped on Welcome or History screen -> open in File Code History mode
+        const dropX = event.payload.position.x;
+        setScreen((cur) => {
+          if (cur === "welcome" || cur === "history") {
+            void readFile(paths[0])
+              .then((payload) => {
+                setHistoryFile({
+                  path: payload.path,
+                  displayPath: null,
+                  revealPath: payload.path,
+                  repoRoot: null,
+                  gitRef: "HEAD",
+                  branchLabel: null,
+                  title: payload.name,
+                  content: payload.isBinary
+                    ? `[Binary file: ${payload.sizeBytes} bytes — cannot display as text]`
+                    : payload.content,
+                  savedContent: payload.content,
+                  encoding: payload.encoding,
+                  lineEnding: payload.lineEnding,
+                  isBinary: payload.isBinary,
+                  readonly: true,
+                  mtimeMs: payload.mtimeMs,
+                });
+                setHistoryInitOpts({
+                  tab: "file",
+                  startLine: 1,
+                  endLine: 1,
+                  searchQuery: "",
+                });
+                setScreen("history");
+              })
+              .catch((err) => showToast(`Failed to open file: ${String(err)}`));
+            return cur;
+          }
+          const logicalX = dropX / (window.devicePixelRatio || 1);
+          const side: "left" | "right" =
+            logicalX < window.innerWidth / 2 ? "left" : "right";
+          void loadPathIntoPane(side, paths[0]);
+          return cur;
         });
       })
       .then((fn) => {
@@ -567,12 +668,14 @@ export function App() {
       const target =
         mergeSession.outputPath?.split(/[\\/]/).pop() ?? "3-Way Merge";
       document.title = `Merge: ${target} — Nice Diff`;
+    } else if (screen === "history" && historyFile) {
+      document.title = `History: ${historyFile.title} — Nice Diff`;
     } else if (screen === "diff") {
       document.title = `${leftFile.title} ⇄ ${rightFile.title} — Nice Diff`;
     } else {
       document.title = "Nice Diff";
     }
-  }, [screen, leftFile.title, rightFile.title, mergeSession]);
+  }, [screen, leftFile.title, rightFile.title, mergeSession, historyFile]);
 
   // Recompute 2-way diff via Rust backend
   useEffect(() => {
@@ -856,6 +959,107 @@ export function App() {
     }
   }, [mergeSession]);
 
+  const handleOpenFileHistory = useCallback(async () => {
+    const picked = await pickFileDialog("Choose File to Inspect Git History");
+    if (!picked) return;
+    try {
+      const payload = await readFile(picked);
+      setHistoryFile({
+        path: payload.path,
+        displayPath: null,
+        revealPath: payload.path,
+        repoRoot: null,
+        gitRef: "HEAD",
+        branchLabel: null,
+        title: payload.name,
+        content: payload.isBinary
+          ? `[Binary file: ${payload.sizeBytes} bytes — cannot display as text]`
+          : payload.content,
+        savedContent: payload.content,
+        encoding: payload.encoding,
+        lineEnding: payload.lineEnding,
+        isBinary: payload.isBinary,
+        readonly: true,
+        mtimeMs: payload.mtimeMs,
+      });
+      setHistoryInitOpts({ tab: "file", startLine: 1, endLine: 1, searchQuery: "" });
+      setScreen("history");
+    } catch (err) {
+      showToast(`Failed to read file: ${String(err)}`);
+    }
+  }, [showToast]);
+
+  const handleCompareGitRefWithWorkingTree = useCallback(
+    async (params: {
+      repoRoot: string;
+      gitRef: string;
+      relPath: string;
+      branchLabel: string;
+    }) => {
+      try {
+        const refContent = await getGitFileAtRef(
+          params.repoRoot,
+          params.gitRef,
+          params.relPath
+        );
+        const absPath = `${params.repoRoot.replace(/\/$/, "")}/${params.relPath}`;
+        const curPayload = await readFile(absPath);
+        const fileName = params.relPath.split(/[\\/]/).pop() || curPayload.name;
+
+        pendingAutoJumpRef.current = true;
+        setLeftFile({
+          path: null,
+          displayPath: params.relPath,
+          revealPath: absPath,
+          repoRoot: params.repoRoot,
+          gitRef: params.gitRef,
+          branchLabel: params.branchLabel,
+          title: fileName,
+          content: refContent,
+          savedContent: refContent,
+          encoding: curPayload.encoding,
+          lineEnding: curPayload.lineEnding,
+          isBinary: false,
+          readonly: true,
+          mtimeMs: null,
+        });
+        setRightFile({
+          path: curPayload.path,
+          displayPath: params.relPath,
+          revealPath: absPath,
+          repoRoot: params.repoRoot,
+          gitRef: "HEAD",
+          branchLabel: "Working Tree",
+          title: fileName,
+          content: curPayload.content,
+          savedContent: curPayload.content,
+          encoding: curPayload.encoding,
+          lineEnding: curPayload.lineEnding,
+          isBinary: curPayload.isBinary,
+          readonly: true,
+          mtimeMs: curPayload.mtimeMs,
+        });
+        setHistoryReq(null);
+        setScreen("diff");
+      } catch (err) {
+        showToast(`Failed to compare with ${params.branchLabel}: ${String(err)}`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleCompareCommitWithCurrent = useCallback(
+    (payload: CompareCommitPayload) => {
+      void handleCompareGitRefWithWorkingTree({
+        repoRoot: payload.repoRoot,
+        gitRef: payload.commitHash,
+        relPath: payload.relPath,
+        branchLabel: `Commit ${payload.shortHash}`,
+      });
+    },
+    [handleCompareGitRefWithWorkingTree]
+  );
+
   const handleRegisterJump = useCallback(
     (fn: (hunk: DiffHunk) => void) => {
       jumpHandlerRef.current = fn;
@@ -909,6 +1113,7 @@ export function App() {
             pendingAutoJumpRef.current = true;
             setScreen("diff");
           }}
+          onOpenFileHistory={() => void handleOpenFileHistory()}
           onOpenBlankScratch={handleOpenBlankScratch}
           onLoadDemo={handleLoadDemo}
           onLoadMergeDemo={() => void handleLoadMergeDemo()}
@@ -974,10 +1179,38 @@ export function App() {
         />
       )}
 
+      {screen === "history" && historyFile && (
+        <FileHistoryWorkspace
+          file={historyFile}
+          initialTab={historyInitOpts.tab}
+          initialStartLine={historyInitOpts.startLine}
+          initialEndLine={historyInitOpts.endLine}
+          initialSearchQuery={historyInitOpts.searchQuery}
+          theme={theme}
+          wordWrap={wordWrap}
+          fontSettings={fontSettings}
+          onFontSettingsChange={(patch) =>
+            setFontSettings((prev) => ({ ...prev, ...patch }))
+          }
+          onToggleWordWrap={() => setWordWrap((v) => !v)}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onOpenGitModal={() => setShowGitModal(true)}
+          onReturnWelcome={() => setScreen("welcome")}
+          onPickAnotherFile={() => void handleOpenFileHistory()}
+          onCompareWithRef={(params) =>
+            void handleCompareGitRefWithWorkingTree(params)
+          }
+          onCompareCommitWithCurrent={handleCompareCommitWithCurrent}
+        />
+      )}
+
       {showGitModal && <GitSetupModal onClose={() => setShowGitModal(false)} />}
       {historyReq && (
         <SelectionHistoryModal
           request={historyReq}
+          onCompareCommitWithCurrent={
+            isTauriRuntime() ? handleCompareCommitWithCurrent : undefined
+          }
           onClose={() => setHistoryReq(null)}
         />
       )}

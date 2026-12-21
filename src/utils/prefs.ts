@@ -170,3 +170,53 @@ export function saveUserPrefs(prefs: UserPrefs): void {
     // Ignore storage quota or private-mode errors
   }
 }
+
+export interface HistoryLayoutPrefs {
+  listRatio: number; // 0.14 .. 0.75 (fraction of .history-split height)
+  filesWidth: number; // 160 .. 480 (px width of Changed Files sidebar in Full Commit)
+}
+
+const HISTORY_LAYOUT_KEY = "nice-diff:history-layout:v1";
+
+export const DEFAULT_HISTORY_LAYOUT: HistoryLayoutPrefs = {
+  listRatio: 0.36,
+  filesWidth: 268,
+};
+
+export function clampHistoryListRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_HISTORY_LAYOUT.listRatio;
+  return Math.max(0.14, Math.min(0.75, ratio));
+}
+
+export function clampHistoryFilesWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_HISTORY_LAYOUT.filesWidth;
+  return Math.max(160, Math.min(480, Math.round(width)));
+}
+
+export function loadHistoryLayoutPrefs(): HistoryLayoutPrefs {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_LAYOUT_KEY);
+    if (!raw) return { ...DEFAULT_HISTORY_LAYOUT };
+    const parsed = JSON.parse(raw) as Partial<HistoryLayoutPrefs>;
+    return {
+      listRatio:
+        typeof parsed.listRatio === "number"
+          ? clampHistoryListRatio(parsed.listRatio)
+          : DEFAULT_HISTORY_LAYOUT.listRatio,
+      filesWidth:
+        typeof parsed.filesWidth === "number"
+          ? clampHistoryFilesWidth(parsed.filesWidth)
+          : DEFAULT_HISTORY_LAYOUT.filesWidth,
+    };
+  } catch {
+    return { ...DEFAULT_HISTORY_LAYOUT };
+  }
+}
+
+export function saveHistoryLayoutPrefs(prefs: HistoryLayoutPrefs): void {
+  try {
+    window.localStorage.setItem(HISTORY_LAYOUT_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}

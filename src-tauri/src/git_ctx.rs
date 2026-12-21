@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::cli::{LaunchContext, LaunchMode};
+use crate::diff::two_way::{compute_two_way_diff, DiffOptions, HighlightPolicy};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +14,7 @@ pub struct SelectionHistoryRequest {
     pub git_ref: Option<String>,
     pub start_line: usize,
     pub end_line: usize,
+    pub current_content: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -39,8 +41,90 @@ pub struct SelectionHistoryResult {
     pub git_ref: String,
     pub start_line: usize,
     pub end_line: usize,
+    pub mapped_start_line: usize,
+    pub mapped_end_line: usize,
+    pub line_mapping_note: Option<String>,
     pub entries: Vec<SelectionHistoryEntry>,
     pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeHistorySearchRequest {
+    pub file_path: Option<String>,
+    pub repo_root: Option<String>,
+    pub rel_path: Option<String>,
+    pub git_ref: Option<String>,
+    pub query: String,
+    pub scope: String, // "file" | "repo"
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeHistorySearchResult {
+    pub repo_root: String,
+    pub rel_path: Option<String>,
+    pub git_ref: String,
+    pub query: String,
+    pub scope: String,
+    pub entries: Vec<SelectionHistoryEntry>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryRequest {
+    pub file_path: String,
+    pub repo_root: Option<String>,
+    pub rel_path: Option<String>,
+    pub git_ref: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryEntry {
+    pub hash: String,
+    pub short_hash: String,
+    pub author: String,
+    pub date_iso: String,
+    pub relative_date: String,
+    pub subject: String,
+    pub body: String,
+    pub status: String,
+    pub path_at_commit: String,
+    pub old_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryResult {
+    pub repo_root: String,
+    pub rel_path: String,
+    pub git_ref: String,
+    pub entries: Vec<FileHistoryEntry>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileGitInfo {
+    pub repo_root: String,
+    pub rel_path: String,
+    pub current_branch: Option<String>,
+    pub branches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineBlameInfo {
+    pub hash: String,
+    pub short_hash: String,
+    pub author: String,
+    pub date_iso: String,
+    pub summary: String,
+    pub mapped_line: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -367,7 +451,10 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
     let from_git_env =
         std::env::var_os("GIT_DIR").is_some() || std::env::var_os("GIT_EXTERNAL_DIFF").is_some();
 
-    if !left_is_temp && !right_is_temp && !from_git_env && !matches!(ctx.mode, LaunchMode::ThreeWay)
+    if !left_is_temp
+        && !right_is_temp
+        && !from_git_env
+        && !matches!(ctx.mode, LaunchMode::ThreeWay | LaunchMode::History)
     {
         return;
     }
@@ -541,6 +628,20 @@ pub fn enrich_launch_context(ctx: &mut LaunchContext) {
                 }
             }
         }
+        LaunchMode::History => {
+            let rel_path = left_ref.and_then(|p| repo_relative_path(&repo_root, p));
+            if ctx.left_git_ref.is_none() {
+                ctx.left_git_ref = Some("HEAD".to_string());
+            }
+            if ctx.left_branch.is_none() {
+                ctx.left_branch = current_branch.clone().or_else(|| ctx.left_git_ref.clone());
+            }
+            if let Some(ref rel) = rel_path {
+                ctx.left_display_path = Some(rel.clone());
+                let abs = repo_root.join(rel).to_string_lossy().to_string();
+                ctx.left_reveal_path = Some(abs);
+            }
+        }
         LaunchMode::Empty => {}
     }
 }
@@ -621,8 +722,133 @@ pub fn parse_selection_history_output(raw: &str) -> Vec<SelectionHistoryEntry> {
     entries
 }
 
+/// Maps a 1-based inclusive line range `[start_1based, end_1based]` in `current_text`
+/// (e.g., an edited working-tree or merge-result buffer) back to the corresponding
+/// 1-based inclusive line range in `ref_text` (`<git_ref>:<rel_path>`).
+///
+/// Returns `None` if the selected lines fall strictly inside a pure local insertion
+/// with no corresponding lines in `ref_text`.
+pub fn map_lines_to_git_ref(
+    ref_text: &str,
+    current_text: &str,
+    start_1based: usize,
+    end_1based: usize,
+) -> Option<(usize, usize)> {
+    let ref_norm = ref_text.replace("\r\n", "\n");
+    let cur_norm = current_text.replace("\r\n", "\n");
+
+    let ref_line_count = ref_norm.lines().count().max(1);
+    let cur_line_count = cur_norm.lines().count().max(1);
+
+    let s1 = start_1based.clamp(1, cur_line_count);
+    let e1 = end_1based.clamp(s1, cur_line_count);
+
+    if ref_norm == cur_norm {
+        return Some((s1.min(ref_line_count), e1.min(ref_line_count)));
+    }
+
+    let opts = DiffOptions {
+        highlight_policy: HighlightPolicy::None,
+        ..DiffOptions::default()
+    };
+    let diff = compute_two_way_diff(&ref_norm, &cur_norm, &opts);
+
+    let sel_start = s1 - 1; // 0-based inclusive
+    let sel_end = e1; // 0-based exclusive
+
+    let mut min_ref: Option<usize> = None;
+    let mut max_ref: Option<usize> = None;
+    let mut record = |l0: usize, l1: usize| {
+        if l1 <= l0 {
+            return;
+        }
+        min_ref = Some(min_ref.map_or(l0, |v| v.min(l0)));
+        max_ref = Some(max_ref.map_or(l1 - 1, |v| v.max(l1 - 1)));
+    };
+
+    let mut l_cur = 0usize;
+    let mut r_cur = 0usize;
+
+    for h in &diff.hunks {
+        // Equal region before hunk: [r_cur .. h.right_start) <-> [l_cur .. h.left_start)
+        if h.right_start > r_cur {
+            let ov_s = sel_start.max(r_cur);
+            let ov_e = sel_end.min(h.right_start);
+            if ov_e > ov_s {
+                let offset = ov_s - r_cur;
+                let len = ov_e - ov_s;
+                record(l_cur + offset, l_cur + offset + len);
+            }
+        }
+
+        // Hunk region: [h.right_start .. h.right_end) <-> [h.left_start .. h.left_end)
+        let ov_s = sel_start.max(h.right_start);
+        let ov_e = sel_end.min(h.right_end);
+        if ov_e > ov_s && h.left_end > h.left_start {
+            record(h.left_start, h.left_end);
+        }
+
+        l_cur = h.left_end;
+        r_cur = h.right_end;
+    }
+
+    // Trailing equal region after last hunk
+    if cur_line_count > r_cur {
+        let ov_s = sel_start.max(r_cur);
+        let ov_e = sel_end.min(cur_line_count);
+        if ov_e > ov_s {
+            let offset = ov_s - r_cur;
+            let len = ov_e - ov_s;
+            record(l_cur + offset, (l_cur + offset + len).min(ref_line_count));
+        }
+    }
+
+    match (min_ref, max_ref) {
+        (Some(lo), Some(hi)) => Some((
+            (lo + 1).clamp(1, ref_line_count),
+            (hi + 1).clamp(1, ref_line_count),
+        )),
+        _ => None,
+    }
+}
+
+fn resolve_repo_and_rel(
+    file_path: Option<&str>,
+    repo_root: Option<&str>,
+    rel_path: Option<&str>,
+) -> Result<(std::path::PathBuf, Option<String>), String> {
+    let root = if let Some(r) = repo_root.filter(|s| !s.trim().is_empty()) {
+        std::path::PathBuf::from(r)
+    } else if let Some(fp) = file_path.filter(|s| !s.trim().is_empty()) {
+        let p = Path::new(fp);
+        let dir = if p.is_dir() {
+            p
+        } else {
+            p.parent()
+                .filter(|d| d.exists())
+                .ok_or_else(|| "File is not inside an existing directory.".to_string())?
+        };
+        let root_str = run_git(dir, &["rev-parse", "--show-toplevel"])
+            .ok_or_else(|| "This file is not inside a Git repository.".to_string())?;
+        std::path::PathBuf::from(root_str)
+    } else {
+        return Err("Unable to determine Git repository root.".to_string());
+    };
+
+    let rel = if let Some(r) = rel_path.filter(|s| !s.trim().is_empty()) {
+        Some(r.to_string())
+    } else if let Some(fp) = file_path.filter(|s| !s.trim().is_empty()) {
+        repo_relative_path(&root, fp)
+    } else {
+        None
+    };
+
+    Ok((root, rel))
+}
+
 /// Runs `git log -L <start>,<end>:<rel_path> <git_ref>` to inspect the commit
-/// history of a selected line range (IntelliJ IDEA "Show History for Selection").
+/// history of a selected line range (IntelliJ IDEA "Show History for Selection"),
+/// automatically mapping shifted working-tree lines back to `<git_ref>`.
 pub fn query_selection_history(
     req: SelectionHistoryRequest,
 ) -> Result<SelectionHistoryResult, String> {
@@ -630,33 +856,53 @@ pub fn query_selection_history(
     let end_line = req.end_line.max(start_line);
     let limit = req.limit.unwrap_or(30).clamp(1, 200);
 
-    let repo_root = if let Some(ref root) = req.repo_root {
-        std::path::PathBuf::from(root)
-    } else {
-        let p = Path::new(&req.file_path);
-        let dir = p
-            .parent()
-            .filter(|d| d.exists())
-            .ok_or_else(|| "File is not inside an existing directory.".to_string())?;
-        let root_str = run_git(dir, &["rev-parse", "--show-toplevel"])
-            .ok_or_else(|| "This file is not inside a Git repository.".to_string())?;
-        std::path::PathBuf::from(root_str)
-    };
-
-    let rel_path = if let Some(rel) = req.rel_path.filter(|s| !s.is_empty()) {
-        rel
-    } else {
-        repo_relative_path(&repo_root, &req.file_path).ok_or_else(|| {
-            "Unable to determine repository-relative path for this file.".to_string()
-        })?
-    };
+    let (repo_root, rel_opt) = resolve_repo_and_rel(
+        Some(&req.file_path),
+        req.repo_root.as_deref(),
+        req.rel_path.as_deref(),
+    )?;
+    let rel_path = rel_opt
+        .ok_or_else(|| "Unable to determine repository-relative path for this file.".to_string())?;
 
     let git_ref = req
         .git_ref
         .filter(|r| !r.trim().is_empty())
         .unwrap_or_else(|| "HEAD".to_string());
 
-    let line_spec = format!("{},{}:{}", start_line, end_line, rel_path);
+    // Auto-map working-tree / edited buffer line numbers back to `<git_ref>`
+    let (mapped_start_line, mapped_end_line, line_mapping_note) = if let Some(ref cur_text) =
+        req.current_content
+    {
+        let spec = format!("{}:{}", git_ref, rel_path);
+        let (ref_text, is_bin) = read_git_blob_text(&repo_root, &spec);
+        if !is_bin && !ref_text.is_empty() {
+            match map_lines_to_git_ref(&ref_text, cur_text, start_line, end_line) {
+                Some((ms, me)) => {
+                    let note = if ms != start_line || me != end_line {
+                        Some(format!(
+                            "Auto-mapped edited lines L{}–L{} → {} L{}–L{}",
+                            start_line, end_line, git_ref, ms, me
+                        ))
+                    } else {
+                        None
+                    };
+                    (ms, me, note)
+                }
+                None => {
+                    return Err(format!(
+                            "Selected lines L{}–L{} are purely uncommitted local additions not present in '{}'. Try searching by code content (-S) instead.",
+                            start_line, end_line, git_ref
+                        ));
+                }
+            }
+        } else {
+            (start_line, end_line, None)
+        }
+    } else {
+        (start_line, end_line, None)
+    };
+
+    let line_spec = format!("{},{}:{}", mapped_start_line, mapped_end_line, rel_path);
     let format_arg = format!(
         "--format={}%n%H%n%h%n%an%n%ad%n%ar%n%s%n{}%n%b{}",
         COMMIT_MARKER, BODY_MARKER, PATCH_MARKER
@@ -666,6 +912,8 @@ pub fn query_selection_history(
     let output = Command::new("git")
         .current_dir(&repo_root)
         .args([
+            "-c",
+            "core.quotePath=false",
             "log",
             &max_count,
             &format_arg,
@@ -681,7 +929,7 @@ pub fn query_selection_history(
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if stderr.contains("has only") || stderr.contains("no such path") {
             return Err(format!(
-                "No committed Git history found for L{}–L{} on '{}' (lines may be uncommitted local additions).",
+                "No committed Git history found for L{}–L{} on '{}' (lines may be uncommitted local additions). Try Content Search (-S).",
                 start_line, end_line, git_ref
             ));
         }
@@ -705,9 +953,377 @@ pub fn query_selection_history(
         git_ref,
         start_line,
         end_line,
+        mapped_start_line,
+        mapped_end_line,
+        line_mapping_note,
         entries,
         has_more,
     })
+}
+
+/// Runs `git log -p -S <query>` (Pickaxe search) to find commits that introduced,
+/// modified, moved, or deleted a code snippet across a file or the whole repo.
+pub fn query_code_history_search(
+    req: CodeHistorySearchRequest,
+) -> Result<CodeHistorySearchResult, String> {
+    let query = req.query.trim().to_string();
+    if query.is_empty() {
+        return Err("Please enter a code snippet or identifier to search.".to_string());
+    }
+    let limit = req.limit.unwrap_or(30).clamp(1, 200);
+    let scope = if req.scope == "repo" {
+        "repo".to_string()
+    } else {
+        "file".to_string()
+    };
+
+    let (repo_root, rel_opt) = resolve_repo_and_rel(
+        req.file_path.as_deref(),
+        req.repo_root.as_deref(),
+        req.rel_path.as_deref(),
+    )?;
+
+    let git_ref = req
+        .git_ref
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| "HEAD".to_string());
+
+    let format_arg = format!(
+        "--format={}%n%H%n%h%n%an%n%ad%n%ar%n%s%n{}%n%b{}",
+        COMMIT_MARKER, BODY_MARKER, PATCH_MARKER
+    );
+    let max_count = format!("-n{}", limit + 1);
+
+    let mut args: Vec<String> = vec![
+        "-c".into(),
+        "core.quotePath=false".into(),
+        "log".into(),
+        max_count,
+        format_arg,
+        "--date=format:%Y-%m-%d %H:%M".into(),
+        "-p".into(),
+        "-S".into(),
+        query.clone(),
+        git_ref.clone(),
+    ];
+
+    if scope == "file" {
+        if let Some(ref rel) = rel_opt {
+            args.push("--".into());
+            args.push(rel.clone());
+        }
+    }
+
+    let output = Command::new("git")
+        .current_dir(&repo_root)
+        .args(&args)
+        .output()
+        .map_err(|e| format!("Failed to invoke git: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "git log -S search failed.".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut entries = parse_selection_history_output(&stdout);
+    let has_more = entries.len() > limit;
+    if has_more {
+        entries.truncate(limit);
+    }
+
+    Ok(CodeHistorySearchResult {
+        repo_root: repo_root.to_string_lossy().to_string(),
+        rel_path: rel_opt,
+        git_ref,
+        query,
+        scope,
+        entries,
+        has_more,
+    })
+}
+
+/// Runs `git log --follow --name-status` to fetch the complete commit history of a file
+/// (including across renames), without eagerly generating full patches for every commit.
+pub fn query_file_history(req: FileHistoryRequest) -> Result<FileHistoryResult, String> {
+    let limit = req.limit.unwrap_or(50).clamp(1, 300);
+
+    let (repo_root, rel_opt) = resolve_repo_and_rel(
+        Some(&req.file_path),
+        req.repo_root.as_deref(),
+        req.rel_path.as_deref(),
+    )?;
+    let rel_path = rel_opt
+        .ok_or_else(|| "Unable to determine repository-relative path for this file.".to_string())?;
+
+    let git_ref = req
+        .git_ref
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| "HEAD".to_string());
+
+    let format_arg = format!(
+        "--format={}%n%H%n%h%n%an%n%ad%n%ar%n%s%n{}%n%b{}",
+        COMMIT_MARKER, BODY_MARKER, PATCH_MARKER
+    );
+    let max_count = format!("-n{}", limit + 1);
+
+    let output = Command::new("git")
+        .current_dir(&repo_root)
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "log",
+            &max_count,
+            "--follow",
+            "--name-status",
+            &format_arg,
+            "--date=format:%Y-%m-%d %H:%M",
+            &git_ref,
+            "--",
+            &rel_path,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke git: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "git log --follow failed for this file.".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut entries = Vec::new();
+    for block in stdout.split(COMMIT_MARKER) {
+        let trimmed = block.trim_start_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((header_part, rest)) = trimmed.split_once(BODY_MARKER) else {
+            continue;
+        };
+        let header_lines: Vec<&str> = header_part.lines().collect();
+        if header_lines.len() < 6 {
+            continue;
+        }
+        let hash = header_lines[0].trim().to_string();
+        let short_hash = header_lines[1].trim().to_string();
+        let author = header_lines[2].trim().to_string();
+        let date_iso = header_lines[3].trim().to_string();
+        let relative_date = header_lines[4].trim().to_string();
+        let subject = header_lines[5].trim().to_string();
+
+        let (body_part, status_part) = rest.split_once(PATCH_MARKER).unwrap_or((rest, ""));
+        let body = body_part.trim().to_string();
+
+        let mut status = "M".to_string();
+        let mut path_at_commit = rel_path.clone();
+        let mut old_path: Option<String> = None;
+
+        for line in status_part.lines() {
+            let l = line.trim();
+            if l.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = l.split('\t').collect();
+            if parts.len() >= 3 && (parts[0].starts_with('R') || parts[0].starts_with('C')) {
+                status = parts[0].chars().next().unwrap_or('R').to_string();
+                old_path = Some(parts[1].to_string());
+                path_at_commit = parts[2].to_string();
+                break;
+            } else if parts.len() >= 2 {
+                status = parts[0].chars().next().unwrap_or('M').to_string();
+                path_at_commit = parts[1].to_string();
+                break;
+            }
+        }
+
+        entries.push(FileHistoryEntry {
+            hash,
+            short_hash,
+            author,
+            date_iso,
+            relative_date,
+            subject,
+            body,
+            status,
+            path_at_commit,
+            old_path,
+        });
+    }
+
+    let has_more = entries.len() > limit;
+    if has_more {
+        entries.truncate(limit);
+    }
+
+    Ok(FileHistoryResult {
+        repo_root: repo_root.to_string_lossy().to_string(),
+        rel_path,
+        git_ref,
+        entries,
+        has_more,
+    })
+}
+
+/// Returns repository root, relative path, current branch, and local branches for a file.
+pub fn query_file_git_info(file_path: String) -> Result<FileGitInfo, String> {
+    let (repo_root, rel_opt) = resolve_repo_and_rel(Some(&file_path), None, None)?;
+    let rel_path = rel_opt
+        .ok_or_else(|| "Unable to determine repository-relative path for this file.".to_string())?;
+    let current_branch = get_current_branch(&repo_root);
+    let mut branches = Vec::new();
+    if let Some(refs_out) = run_git(
+        &repo_root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+    ) {
+        for b in refs_out.lines().take(50) {
+            let trimmed = b.trim();
+            if !trimmed.is_empty() {
+                branches.push(trimmed.to_string());
+            }
+        }
+    }
+
+    Ok(FileGitInfo {
+        repo_root: repo_root.to_string_lossy().to_string(),
+        rel_path,
+        current_branch,
+        branches,
+    })
+}
+
+/// Reads the text content of `<git_ref>:<rel_path>` from Git.
+pub fn query_git_file_at_ref(
+    repo_root: String,
+    git_ref: String,
+    rel_path: String,
+) -> Result<String, String> {
+    let root = Path::new(&repo_root);
+    let spec = format!("{}:{}", git_ref, rel_path);
+    let out = Command::new("git")
+        .current_dir(root)
+        .args(["show", &spec])
+        .output()
+        .map_err(|e| format!("Failed to invoke git show: {}", e))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("File '{}' not found at '{}'.", rel_path, git_ref)
+        } else {
+            stderr
+        });
+    }
+    let sample_len = out.stdout.len().min(8192);
+    if out.stdout[..sample_len].contains(&0) {
+        return Err(format!("Binary file cannot be displayed as text: {}", spec));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+}
+
+/// Returns lightweight Git blame info for a single line (with automatic line mapping if edited).
+pub fn query_line_blame(
+    repo_root: String,
+    rel_path: String,
+    git_ref: Option<String>,
+    line: usize,
+    current_content: Option<String>,
+) -> Result<Option<LineBlameInfo>, String> {
+    let root = Path::new(&repo_root);
+    let target_ref = git_ref
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| "HEAD".to_string());
+
+    let mapped_line = if let Some(ref cur_text) = current_content {
+        let spec = format!("{}:{}", target_ref, rel_path);
+        let (ref_text, is_bin) = read_git_blob_text(root, &spec);
+        if !is_bin && !ref_text.is_empty() {
+            match map_lines_to_git_ref(&ref_text, cur_text, line.max(1), line.max(1)) {
+                Some((ms, _)) => ms,
+                None => return Ok(None), // Uncommitted local addition
+            }
+        } else {
+            line.max(1)
+        }
+    } else {
+        line.max(1)
+    };
+
+    let range = format!("{},{}", mapped_line, mapped_line);
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "blame",
+            "--porcelain",
+            "-L",
+            &range,
+            &target_ref,
+            "--",
+            &rel_path,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke git blame: {}", e))?;
+
+    if !out.status.success() {
+        return Ok(None);
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut lines = stdout.lines();
+    let Some(first) = lines.next() else {
+        return Ok(None);
+    };
+    let hash = first.split_whitespace().next().unwrap_or("").to_string();
+    if hash.len() < 7 || hash.chars().all(|c| c == '0') {
+        return Ok(None);
+    }
+    let short_hash = hash[..7].to_string();
+
+    let mut author = String::new();
+    let mut summary = String::new();
+    let mut author_time: Option<i64> = None;
+
+    for l in lines {
+        if let Some(v) = l.strip_prefix("author ") {
+            author = v.trim().to_string();
+        } else if let Some(v) = l.strip_prefix("author-time ") {
+            author_time = v.trim().parse::<i64>().ok();
+        } else if let Some(v) = l.strip_prefix("summary ") {
+            summary = v.trim().to_string();
+        }
+    }
+
+    let date_iso = run_git(
+        root,
+        &[
+            "show",
+            "-s",
+            "--date=format:%Y-%m-%d %H:%M",
+            "--format=%ad",
+            &hash,
+        ],
+    )
+    .unwrap_or_else(|| author_time.map(|t| t.to_string()).unwrap_or_default());
+
+    Ok(Some(LineBlameInfo {
+        hash,
+        short_hash,
+        author,
+        date_iso,
+        summary,
+        mapped_line,
+    }))
 }
 
 fn parse_z_name_status(bytes: &[u8]) -> Vec<(String, String, Option<String>)> {
@@ -933,10 +1549,10 @@ pub fn query_commit_file_diff(
     status: String,
 ) -> Result<CommitFileDiff, String> {
     let root = Path::new(&repo_root);
-    let parent_ref = format!("{}^1", commit_hash);
+    let mut parent_ref = format!("{}^1", commit_hash);
     let has_parent = run_git(root, &["rev-parse", "--verify", &parent_ref]).is_some();
 
-    let (old_content, old_bin) = if status != "A" && has_parent {
+    let (mut old_content, mut old_bin) = if status != "A" && has_parent {
         let src_path = old_path.as_deref().unwrap_or(&path);
         let spec = format!("{}:{}", parent_ref, src_path);
         read_git_blob_text(root, &spec)
@@ -950,6 +1566,21 @@ pub fn query_commit_file_diff(
     } else {
         (String::new(), false)
     };
+
+    // For merge commits where ^1 matches the commit identically, try ^2 so the actual incoming change is shown
+    if !old_bin && !new_bin && old_content == new_content && has_parent {
+        let second_parent = format!("{}^2", commit_hash);
+        if run_git(root, &["rev-parse", "--verify", &second_parent]).is_some() {
+            let src_path = old_path.as_deref().unwrap_or(&path);
+            let spec = format!("{}:{}", second_parent, src_path);
+            let (alt_old, alt_bin) = read_git_blob_text(root, &spec);
+            if !alt_bin && alt_old != new_content {
+                old_content = alt_old;
+                old_bin = alt_bin;
+                parent_ref = second_parent;
+            }
+        }
+    }
 
     let is_binary = old_bin || new_bin;
 
@@ -1092,12 +1723,16 @@ mod tests {
             git_ref: None,
             start_line: 2,
             end_line: 2,
+            current_content: None,
             limit: Some(10),
         })
         .expect("query_selection_history should succeed");
 
         assert_eq!(res.rel_path, "demo.txt");
         assert_eq!(res.git_ref, "HEAD");
+        assert_eq!(res.mapped_start_line, 2);
+        assert_eq!(res.mapped_end_line, 2);
+        assert!(res.line_mapping_note.is_none());
         assert!(!res.has_more);
         assert_eq!(res.entries.len(), 2);
         assert_eq!(res.entries[0].subject, "update line2 to v2");
@@ -1107,6 +1742,90 @@ mod tests {
         assert_eq!(res.entries[1].subject, "initial commit");
         assert_eq!(res.entries[1].old_snippet, "");
         assert_eq!(res.entries[1].new_snippet, "line2 v1");
+
+        // Test shifted working-tree line mapping: prepend 3 uncommitted lines and select line 5
+        let shifted_content = "newA\nnewB\nnewC\nline1\nline2 v2\nline3\n".to_string();
+        let shifted = query_selection_history(SelectionHistoryRequest {
+            file_path: file.to_string_lossy().to_string(),
+            repo_root: None,
+            rel_path: None,
+            git_ref: None,
+            start_line: 5,
+            end_line: 5,
+            current_content: Some(shifted_content.clone()),
+            limit: Some(10),
+        })
+        .expect("shifted line mapping should succeed");
+        assert_eq!(shifted.mapped_start_line, 2);
+        assert_eq!(shifted.mapped_end_line, 2);
+        assert!(shifted.line_mapping_note.is_some());
+        assert_eq!(shifted.entries.len(), 2);
+        assert_eq!(shifted.entries[0].subject, "update line2 to v2");
+
+        // Test purely uncommitted addition fails cleanly with -S hint
+        let uncomm = query_selection_history(SelectionHistoryRequest {
+            file_path: file.to_string_lossy().to_string(),
+            repo_root: None,
+            rel_path: None,
+            git_ref: None,
+            start_line: 1,
+            end_line: 2,
+            current_content: Some(shifted_content.clone()),
+            limit: Some(10),
+        });
+        assert!(uncomm.is_err());
+
+        // Test whole-file commit history (git log --follow)
+        let fh = query_file_history(FileHistoryRequest {
+            file_path: file.to_string_lossy().to_string(),
+            repo_root: None,
+            rel_path: None,
+            git_ref: None,
+            limit: Some(10),
+        })
+        .expect("query_file_history should succeed");
+        assert_eq!(fh.rel_path, "demo.txt");
+        assert_eq!(fh.entries.len(), 2);
+        assert_eq!(fh.entries[0].status, "M");
+        assert_eq!(fh.entries[0].subject, "update line2 to v2");
+        assert_eq!(fh.entries[1].status, "A");
+        assert_eq!(fh.entries[1].subject, "initial commit");
+
+        // Test Pickaxe (-S) code snippet history search
+        let search_res = query_code_history_search(CodeHistorySearchRequest {
+            file_path: Some(file.to_string_lossy().to_string()),
+            repo_root: None,
+            rel_path: None,
+            git_ref: None,
+            query: "line2 v1".into(),
+            scope: "file".into(),
+            limit: Some(10),
+        })
+        .expect("pickaxe -S search should succeed");
+        assert_eq!(search_res.entries.len(), 2);
+
+        // Test file git info, git show at ref, and line blame with shifted content
+        let info = query_file_git_info(file.to_string_lossy().to_string())
+            .expect("query_file_git_info should succeed");
+        assert_eq!(info.rel_path, "demo.txt");
+        assert_eq!(info.current_branch.as_deref(), Some("main"));
+
+        let head_text =
+            query_git_file_at_ref(info.repo_root.clone(), "HEAD".into(), "demo.txt".into())
+                .expect("query_git_file_at_ref should succeed");
+        assert_eq!(head_text, "line1\nline2 v2\nline3\n");
+
+        let blame = query_line_blame(
+            info.repo_root.clone(),
+            "demo.txt".into(),
+            Some("HEAD".into()),
+            5,
+            Some(shifted_content),
+        )
+        .expect("query_line_blame should succeed")
+        .expect("shifted line 5 should map to blame on line 2");
+        assert_eq!(blame.mapped_line, 2);
+        assert_eq!(blame.summary, "update line2 to v2");
 
         // Also test full commit details and commit file diff
         let commit_hash = res.entries[0].hash.clone();

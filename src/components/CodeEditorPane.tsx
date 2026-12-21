@@ -348,7 +348,16 @@ export interface CodeEditorPaneProps {
   onUndoShortcut?: () => void;
   onRedoShortcut?: () => void;
   onContextMenu?: (payload: EditorContextMenuPayload) => void;
-  onHistoryShortcut?: (range: { startLine: number; endLine: number }) => void;
+  onHistoryShortcut?: (range: {
+    startLine: number;
+    endLine: number;
+    selectedText: string;
+  }) => void;
+  onSelectionChange?: (sel: {
+    startLine: number;
+    endLine: number;
+    selectedText: string;
+  }) => void;
 }
 
 export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
@@ -377,6 +386,7 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
       onRedoShortcut,
       onContextMenu,
       onHistoryShortcut,
+      onSelectionChange,
     } = props;
 
     const hostRef = useRef<HTMLDivElement | null>(null);
@@ -397,6 +407,7 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     const onRedoRef = useRef(onRedoShortcut);
     const onContextMenuRef = useRef(onContextMenu);
     const onHistoryShortcutRef = useRef(onHistoryShortcut);
+    const onSelectionChangeRef = useRef(onSelectionChange);
     const suppressExternalSyncRef = useRef(false);
 
     onChangeRef.current = onChange;
@@ -409,6 +420,7 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
     onRedoRef.current = onRedoShortcut;
     onContextMenuRef.current = onContextMenu;
     onHistoryShortcutRef.current = onHistoryShortcut;
+    onSelectionChangeRef.current = onSelectionChange;
 
     useEffect(() => {
       if (!hostRef.current) return;
@@ -460,7 +472,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
             const startLine = doc.lineAt(from).number;
             const endPos = to > from && doc.lineAt(to).from === to ? to - 1 : to;
             const endLine = doc.lineAt(endPos).number;
-            onHistoryShortcutRef.current({ startLine, endLine });
+            const selectedText = from < to ? doc.sliceString(from, to) : doc.line(startLine).text;
+            onHistoryShortcutRef.current({ startLine, endLine, selectedText });
             return true;
           },
         },
@@ -513,6 +526,16 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
               }
               onChangeRef.current(update.state.doc.toString());
             }
+            if (update.selectionSet && onSelectionChangeRef.current) {
+              const { from, to } = update.state.selection.main;
+              const doc = update.state.doc;
+              const startLine = doc.lineAt(from).number;
+              const endPos = to > from && doc.lineAt(to).from === to ? to - 1 : to;
+              const endLine = doc.lineAt(endPos).number;
+              const selectedText =
+                from < to ? doc.sliceString(from, to) : doc.line(startLine).text;
+              onSelectionChangeRef.current({ startLine, endLine, selectedText });
+            }
             if (update.docChanged || update.geometryChanged || update.viewportChanged) {
               update.view.requestMeasure({
                 read: () => {
@@ -549,7 +572,8 @@ export const CodeEditorPane = forwardRef<EditorPaneHandle, CodeEditorPaneProps>(
         const startLine = doc.lineAt(from).number;
         const endPos = to > from && doc.lineAt(to).from === to ? to - 1 : to;
         const endLine = doc.lineAt(endPos).number;
-        const selectedText = from < to ? doc.sliceString(from, to) : "";
+        const selectedText =
+          from < to ? doc.sliceString(from, to) : doc.line(startLine).text;
         onContextMenuRef.current({
           clientX: e.clientX,
           clientY: e.clientY,
