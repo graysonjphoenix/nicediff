@@ -38,13 +38,19 @@ IntelliJ IDEA has one of the best code diff and 3-way merge viewers ever built �
   <img src="docs/screenshots/merge-three-way.png" alt="Nice Diff — 3-Way Merge Tool" width="100%" />
 </p>
 
-**3. Show History for Selection (`Right-Click` / `Cmd+Shift+H`)** — select any lines in any Diff or Merge pane to trace their exact Git commit history (`git log -L`) against that pane's branch/ref (`HEAD`, `<branch>`, or `MERGE_HEAD`), with synchronized Side-by-Side char-level diff & Unified patch views:
+**3. Standalone File Code History (`nice-diff history <file>`)** — inspect any file's complete Git commit history (`git log --follow`) in a unified full-window 4-tab workspace (`File History` | `Code` | `Selection (-L)` | `Code Search (-S)`), with draggable persistent splitters, branch switcher, `Changes Only` context folding, and Retina curved Bezier connector ribbons:
+
+<p align="center">
+  <img src="docs/screenshots/file-history.png" alt="Nice Diff — Standalone File Code History" width="100%" />
+</p>
+
+**4. Show History for Selection (`Right-Click` / `Cmd+Shift+H`)** — select any lines in any Diff or Merge pane to trace their exact Git commit history (`git log -L`) against that pane's branch/ref (`HEAD`, `<branch>`, or `MERGE_HEAD`), with automatic working-tree line mapping, `-S` Pickaxe fallback, and synchronized Side-by-Side curved Bezier ribbon diffs:
 
 <p align="center">
   <img src="docs/screenshots/selection-history.png" alt="Nice Diff — Show History for Selection" width="100%" />
 </p>
 
-**4. Full Commit Inspector** — click **Full Commit** (or double-click any commit row) inside the history modal to inspect every affected file (`M` / `A` / `D` / `R` badges & `+add -del` stats) with full-file synchronized Side-by-Side diff and `↑` / `↓` change navigation:
+**5. Full Commit Inspector** — click **Full Commit** (or double-click any commit row) inside the history view to inspect every affected file (`M` / `A` / `D` / `R` badges & `+add -del` stats) with resizable Changed Files sidebar, full-file synchronized Side-by-Side ribbon diff, and `↑` / `↓` change navigation:
 
 <p align="center">
   <img src="docs/screenshots/full-commit.png" alt="Nice Diff — Full Commit Inspector" width="100%" />

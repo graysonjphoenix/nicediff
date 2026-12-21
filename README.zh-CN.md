@@ -38,13 +38,19 @@ IntelliJ IDEA 的代码对比与三方合并工具一直是开发者心中体验
   <img src="docs/screenshots/merge-three-way.png" alt="Nice Diff — 3-Way 三方合并" width="100%" />
 </p>
 
-**3. 选中代码查看提交历史（右键 / `Cmd+Shift+H`）**：在任意 Diff 或 Merge 面板选中代码行即可执行行级 `git log -L`，自动匹配该侧分支/引用（`HEAD` / 分支名 / `MERGE_HEAD`），在 IDEA 风格上下分栏浮窗中联动浏览提交记录与左右同步滚动的字符级变更对比：
+**3. 独立单文件提交历史（`nice-diff history <file>`）**：无需先打开对比或合并，直接进入全屏一体化四页签工作区（`File History` | `Code` | `Selection (-L)` | `Code Search (-S)`），完整追踪文件历史（`git log --follow`），支持分支切换、上下拖拽记忆分隔条、`Changes Only` 上下文折叠与 Retina 弧形贝塞尔 Ribbon 连接带：
+
+<p align="center">
+  <img src="docs/screenshots/file-history.png" alt="Nice Diff — 独立单文件提交历史" width="100%" />
+</p>
+
+**4. 选中代码查看提交历史（右键 / `Cmd+Shift+H`）**：在任意 Diff 或 Merge 面板选中代码行即可执行行级 `git log -L`，自动匹配该侧分支/引用（`HEAD` / 分支名 / `MERGE_HEAD`）并自动映射工作区偏移行号，支持 `-S` 代码内容反查与带贝塞尔 Ribbon 的左右同步字符级对比：
 
 <p align="center">
   <img src="docs/screenshots/selection-history.png" alt="Nice Diff — 选中代码提交历史" width="100%" />
 </p>
 
-**4. 查看当次完整提交（Full Commit Inspector）**：在历史浮窗内一键切换 **Full Commit**（或双击任意提交行），左侧展示该次提交所有改动文件（`M / A / D / R` 状态徽标 + `+增 -删` 统计，自动定位当前文件），右侧展示完整文件左右同步对比与 `↑ / ↓` 变更跳转：
+**5. 查看当次完整提交（Full Commit Inspector）**：一键切换 **Full Commit**（或双击任意提交行），左侧展示该次提交所有改动文件（`M / A / D / R` 状态徽标 + `+增 -删` 统计，支持拖拽调宽），右侧展示带贝塞尔 Ribbon 的完整文件对比与 `↑ / ↓` 变更跳转：
 
 <p align="center">
   <img src="docs/screenshots/full-commit.png" alt="Nice Diff — 查看完整提交" width="100%" />

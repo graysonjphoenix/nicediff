@@ -899,6 +899,24 @@ export function App() {
     } else if (mode === "merge-dark") {
       setTheme("dark");
       void handleLoadMergeDemo();
+    } else if (mode === "file-history") {
+      setTheme("dark");
+      setHistoryFile({
+        ...makePane("task_runner.ts", DEMO_RIGHT, true),
+        path: "/workspace/nicediff-demo/src/core/task_runner.ts",
+        displayPath: "src/core/task_runner.ts",
+        revealPath: "/workspace/nicediff-demo/src/core/task_runner.ts",
+        repoRoot: "/workspace/nicediff-demo",
+        gitRef: "HEAD",
+        branchLabel: "main (Working Tree)",
+      });
+      setHistoryInitOpts({
+        tab: "file",
+        startLine: 11,
+        endLine: 18,
+        searchQuery: "",
+      });
+      setScreen("history");
     } else if (mode === "history-selection" || mode === "history-commit") {
       setTheme("dark");
       handleLoadDemo();
