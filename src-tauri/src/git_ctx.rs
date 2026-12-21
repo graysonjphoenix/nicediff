@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 use crate::cli::{LaunchContext, LaunchMode};
 use crate::diff::two_way::{compute_two_way_diff, DiffOptions, HighlightPolicy};
@@ -185,12 +187,21 @@ fn is_git_temp_path(path: &str) -> bool {
     path.starts_with(raw_tmp_str.as_ref())
 }
 
+/// Builds a `git` Command configured to suppress console window flashes on Windows.
+fn git_command(cwd: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .output()
-        .ok()?;
+    let out = git_command(cwd).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -407,31 +418,61 @@ fn find_ancestor_difftool_cmdline() -> Option<String> {
     None
 }
 
-/// Pure-Git fallback: hash the temp blob and find which branch's `<branch>:<rel_path>` matches it.
+/// Pure-Git fallback: hash the temp blob and find which branch's `<branch>:<rel_path>` matches it
+/// using a single batched `git cat-file --batch-check` call (avoids spawning dozens of git.exe processes on Windows).
 fn detect_branch_by_blob_hash(repo_root: &Path, temp_file: &str, rel_path: &str) -> Option<String> {
     let blob_hash = run_git(repo_root, &["hash-object", temp_file])?;
 
-    // Check HEAD first
-    let head_spec = format!("HEAD:{}", rel_path);
-    if run_git(repo_root, &["rev-parse", &head_spec]).as_deref() == Some(blob_hash.as_str()) {
-        return get_current_branch(repo_root).map(|b| format!("{} (HEAD)", b));
-    }
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    let head_label = get_current_branch(repo_root)
+        .map(|b| format!("{} (HEAD)", b))
+        .unwrap_or_else(|| "HEAD".to_string());
+    candidates.push((format!("HEAD:{}", rel_path), head_label));
 
-    // Check local branches, then remote tracking branches
-    let refs_out = run_git(
+    if let Some(refs_out) = run_git(
         repo_root,
         &[
             "for-each-ref",
+            "--sort=-committerdate",
             "--format=%(refname:short)",
             "refs/heads",
             "refs/remotes",
         ],
-    )?;
+    ) {
+        for branch in refs_out.lines().take(80) {
+            let trimmed = branch.trim();
+            if !trimmed.is_empty() {
+                candidates.push((format!("{}:{}", trimmed, rel_path), trimmed.to_string()));
+            }
+        }
+    }
 
-    for branch in refs_out.lines().take(80) {
-        let spec = format!("{}:{}", branch, rel_path);
-        if run_git(repo_root, &["rev-parse", &spec]).as_deref() == Some(blob_hash.as_str()) {
-            return Some(branch.to_string());
+    let mut child = git_command(repo_root)
+        .args(["cat-file", "--batch-check"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        for (spec, _) in &candidates {
+            let _ = writeln!(stdin, "{}", spec);
+        }
+    }
+
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for (line, (_, label)) in stdout.lines().zip(candidates.iter()) {
+        // Output line is either "<sha> blob <size>" or "<spec> missing"
+        if let Some(sha) = line.split_whitespace().next() {
+            if sha == blob_hash {
+                return Some(label.clone());
+            }
         }
     }
     None
@@ -874,7 +915,7 @@ pub fn query_selection_history(
         req.current_content
     {
         let spec = format!("{}:{}", git_ref, rel_path);
-        let (ref_text, is_bin) = read_git_blob_text(&repo_root, &spec);
+        let (ref_text, is_bin) = read_git_blob_text_cached(&repo_root, &spec);
         if !is_bin && !ref_text.is_empty() {
             match map_lines_to_git_ref(&ref_text, cur_text, start_line, end_line) {
                 Some((ms, me)) => {
@@ -909,8 +950,7 @@ pub fn query_selection_history(
     );
     let max_count = format!("-n{}", limit + 1);
 
-    let output = Command::new("git")
-        .current_dir(&repo_root)
+    let output = git_command(&repo_root)
         .args([
             "-c",
             "core.quotePath=false",
@@ -1014,8 +1054,7 @@ pub fn query_code_history_search(
         }
     }
 
-    let output = Command::new("git")
-        .current_dir(&repo_root)
+    let output = git_command(&repo_root)
         .args(&args)
         .output()
         .map_err(|e| format!("Failed to invoke git: {}", e))?;
@@ -1071,8 +1110,7 @@ pub fn query_file_history(req: FileHistoryRequest) -> Result<FileHistoryResult, 
     );
     let max_count = format!("-n{}", limit + 1);
 
-    let output = Command::new("git")
-        .current_dir(&repo_root)
+    let output = git_command(&repo_root)
         .args([
             "-c",
             "core.quotePath=false",
@@ -1212,8 +1250,7 @@ pub fn query_git_file_at_ref(
 ) -> Result<String, String> {
     let root = Path::new(&repo_root);
     let spec = format!("{}:{}", git_ref, rel_path);
-    let out = Command::new("git")
-        .current_dir(root)
+    let out = git_command(root)
         .args(["show", &spec])
         .output()
         .map_err(|e| format!("Failed to invoke git show: {}", e))?;
@@ -1232,6 +1269,41 @@ pub fn query_git_file_at_ref(
     Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
 }
 
+/// Formats a Unix epoch timestamp + git timezone string (e.g. `+0800`, `-0500`) as `YYYY-MM-DD HH:MM`
+/// in pure Rust without spawning an extra `git show` process.
+fn format_unix_timestamp_with_tz(epoch_secs: i64, tz: &str) -> String {
+    let tz_offset_secs: i64 = if tz.len() == 5 {
+        let sign = if tz.starts_with('-') { -1 } else { 1 };
+        let hours = tz[1..3].parse::<i64>().unwrap_or(0);
+        let mins = tz[3..5].parse::<i64>().unwrap_or(0);
+        sign * (hours * 3600 + mins * 60)
+    } else {
+        0
+    };
+
+    let local_secs = epoch_secs + tz_offset_secs;
+    let days = local_secs.div_euclid(86_400);
+    let secs_of_day = local_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+
+    // Howard Hinnant's civil_from_days algorithm (exact proleptic Gregorian calendar)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", y, m, d, hour, minute)
+}
+
 /// Returns lightweight Git blame info for a single line (with automatic line mapping if edited).
 pub fn query_line_blame(
     repo_root: String,
@@ -1247,7 +1319,7 @@ pub fn query_line_blame(
 
     let mapped_line = if let Some(ref cur_text) = current_content {
         let spec = format!("{}:{}", target_ref, rel_path);
-        let (ref_text, is_bin) = read_git_blob_text(root, &spec);
+        let (ref_text, is_bin) = read_git_blob_text_cached(root, &spec);
         if !is_bin && !ref_text.is_empty() {
             match map_lines_to_git_ref(&ref_text, cur_text, line.max(1), line.max(1)) {
                 Some((ms, _)) => ms,
@@ -1261,8 +1333,7 @@ pub fn query_line_blame(
     };
 
     let range = format!("{},{}", mapped_line, mapped_line);
-    let out = Command::new("git")
-        .current_dir(root)
+    let out = git_command(root)
         .args([
             "blame",
             "--porcelain",
@@ -1293,28 +1364,23 @@ pub fn query_line_blame(
     let mut author = String::new();
     let mut summary = String::new();
     let mut author_time: Option<i64> = None;
+    let mut author_tz = String::new();
 
     for l in lines {
         if let Some(v) = l.strip_prefix("author ") {
             author = v.trim().to_string();
         } else if let Some(v) = l.strip_prefix("author-time ") {
             author_time = v.trim().parse::<i64>().ok();
+        } else if let Some(v) = l.strip_prefix("author-tz ") {
+            author_tz = v.trim().to_string();
         } else if let Some(v) = l.strip_prefix("summary ") {
             summary = v.trim().to_string();
         }
     }
 
-    let date_iso = run_git(
-        root,
-        &[
-            "show",
-            "-s",
-            "--date=format:%Y-%m-%d %H:%M",
-            "--format=%ad",
-            &hash,
-        ],
-    )
-    .unwrap_or_else(|| author_time.map(|t| t.to_string()).unwrap_or_default());
+    let date_iso = author_time
+        .map(|t| format_unix_timestamp_with_tz(t, &author_tz))
+        .unwrap_or_default();
 
     Ok(Some(LineBlameInfo {
         hash,
@@ -1403,8 +1469,7 @@ pub fn query_commit_details(
         "--format=%H%n%h%n%an%n%ae%n%ad%n%ar%n%P%n%s%n{}%n%b",
         BODY_MARKER
     );
-    let meta_out = Command::new("git")
-        .current_dir(root)
+    let meta_out = git_command(root)
         .args([
             "show",
             "--no-patch",
@@ -1443,8 +1508,7 @@ pub fn query_commit_details(
     let subject = lines[7].trim().to_string();
     let body = body_part.trim().to_string();
 
-    let status_out = Command::new("git")
-        .current_dir(root)
+    let status_out = git_command(root)
         .args([
             "-c",
             "core.quotePath=false",
@@ -1461,8 +1525,7 @@ pub fn query_commit_details(
         .output()
         .map_err(|e| format!("Failed to list commit files: {}", e))?;
 
-    let numstat_out = Command::new("git")
-        .current_dir(root)
+    let numstat_out = git_command(root)
         .args([
             "-c",
             "core.quotePath=false",
@@ -1520,11 +1583,7 @@ pub fn query_commit_details(
 }
 
 fn read_git_blob_text(root: &Path, spec: &str) -> (String, bool) {
-    let Ok(out) = Command::new("git")
-        .current_dir(root)
-        .args(["show", spec])
-        .output()
-    else {
+    let Ok(out) = git_command(root).args(["show", spec]).output() else {
         return (String::new(), false);
     };
     if !out.status.success() {
@@ -1538,6 +1597,27 @@ fn read_git_blob_text(root: &Path, spec: &str) -> (String, bool) {
     }
     let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
     (text, false)
+}
+
+/// Caches the most recently read `<repo_root>|<spec>` blob so repeated blame/line-mapping lookups
+/// while moving the cursor through the same file avoid spawning `git show` on every click.
+fn read_git_blob_text_cached(root: &Path, spec: &str) -> (String, bool) {
+    type CachedBlobEntry = (String, (String, bool));
+    static CACHE: OnceLock<Mutex<Option<CachedBlobEntry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let key = format!("{}|{}", root.to_string_lossy(), spec);
+    if let Ok(guard) = cache.lock() {
+        if let Some((ref k, ref val)) = *guard {
+            if k == &key {
+                return val.clone();
+            }
+        }
+    }
+    let val = read_git_blob_text(root, spec);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((key, val.clone()));
+    }
+    val
 }
 
 /// Fetches the full before/after file content and unified patch for one file in a commit.
@@ -1610,8 +1690,7 @@ pub fn query_commit_file_diff(
                 path.clone(),
             ]);
         }
-        Command::new("git")
-            .current_dir(root)
+        git_command(root)
             .args(&args)
             .output()
             .ok()
@@ -1689,8 +1768,7 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
 
         let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .current_dir(&tmp)
+            let out = git_command(&tmp)
                 .env("GIT_AUTHOR_NAME", "Tester")
                 .env("GIT_AUTHOR_EMAIL", "tester@example.com")
                 .env("GIT_COMMITTER_NAME", "Tester")
@@ -1826,6 +1904,21 @@ mod tests {
         .expect("shifted line 5 should map to blame on line 2");
         assert_eq!(blame.mapped_line, 2);
         assert_eq!(blame.summary, "update line2 to v2");
+        assert_eq!(blame.date_iso.len(), 16); // YYYY-MM-DD HH:MM
+
+        // Test single-process batched branch detection by blob hash
+        let detected = detect_branch_by_blob_hash(&tmp, &file.to_string_lossy(), "demo.txt");
+        assert_eq!(detected.as_deref(), Some("main (HEAD)"));
+
+        // Also test pure-Rust timestamp formatting
+        assert_eq!(
+            format_unix_timestamp_with_tz(1_700_000_000, "+0800"),
+            "2023-11-15 06:13"
+        );
+        assert_eq!(
+            format_unix_timestamp_with_tz(0, "+0000"),
+            "1970-01-01 00:00"
+        );
 
         // Also test full commit details and commit file diff
         let commit_hash = res.entries[0].hash.clone();

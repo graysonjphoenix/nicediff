@@ -1,7 +1,7 @@
 {
   "name": "nice-diff",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Standalone cross-platform IntelliJ IDEA-style diff and merge desktop tool",
   "license": "MIT",
   "type": "module",

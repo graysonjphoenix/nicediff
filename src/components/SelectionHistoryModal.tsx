@@ -408,6 +408,8 @@ function SyncedSideBySideView({
 }: SyncedSideBySideProps) {
   const leftBodyRef = useRef<HTMLDivElement | null>(null);
   const rightBodyRef = useRef<HTMLDivElement | null>(null);
+  const leftRowElsRef = useRef<HTMLElement[]>([]);
+  const rightRowElsRef = useRef<HTMLElement[]>([]);
   const gutterBodyRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ribbonGeomsRef = useRef<
@@ -449,12 +451,12 @@ function SyncedSideBySideView({
 
     const leftRect = left.getBoundingClientRect();
     const rightRect = right.getBoundingClientRect();
-    const leftEls = left.querySelectorAll<HTMLElement>(".history-sbs-row-item");
-    const rightEls = right.querySelectorAll<HTMLElement>(".history-sbs-row-item");
+    const leftEls = leftRowElsRef.current;
+    const rightEls = rightRowElsRef.current;
 
     const rangeY = (
       paneRect: DOMRect,
-      els: NodeListOf<HTMLElement>,
+      els: HTMLElement[],
       startIdx: number,
       endIdx: number
     ) => {
@@ -477,6 +479,22 @@ function SyncedSideBySideView({
     const style = getComputedStyle(gutter);
     const activeOutline =
       style.getPropertyValue("--diff-active-outline").trim() || "#6fa8ff";
+    const fillColors = {
+      insert:
+        style.getPropertyValue("--diff-insert-band").trim() ||
+        "rgba(80, 120, 180, 0.34)",
+      delete:
+        style.getPropertyValue("--diff-delete-band").trim() ||
+        "rgba(80, 120, 180, 0.34)",
+      modify:
+        style.getPropertyValue("--diff-modify-band").trim() ||
+        "rgba(80, 120, 180, 0.34)",
+    };
+    const strokeColors = {
+      insert: style.getPropertyValue("--diff-insert-border").trim() || "#4e88cc",
+      delete: style.getPropertyValue("--diff-delete-border").trim() || "#4e88cc",
+      modify: style.getPropertyValue("--diff-modify-border").trim() || "#4e88cc",
+    };
     const cx = HISTORY_GUTTER_W * 0.5;
     const margin = 80;
     const drawn: Array<{
@@ -499,25 +517,9 @@ function SyncedSideBySideView({
 
       drawn.push({ id: h.id, lTop: l.top, lBot: l.bottom, rTop: r.top, rBot: r.bottom });
 
-      const fillVar =
-        h.kind === "insert"
-          ? "--diff-insert-band"
-          : h.kind === "delete"
-            ? "--diff-delete-band"
-            : "--diff-modify-band";
-      const strokeVar =
-        h.kind === "insert"
-          ? "--diff-insert-border"
-          : h.kind === "delete"
-            ? "--diff-delete-border"
-            : "--diff-modify-border";
-
       const isActive = h.id === activeHunkIdx && model.hunks.length > 1;
-      const fillColor =
-        style.getPropertyValue(fillVar).trim() || "rgba(80, 120, 180, 0.34)";
-      const strokeColor = isActive
-        ? activeOutline
-        : style.getPropertyValue(strokeVar).trim() || "#4e88cc";
+      const fillColor = fillColors[h.kind];
+      const strokeColor = isActive ? activeOutline : strokeColors[h.kind];
 
       const lBotDraw = Math.max(l.bottom, l.top + 1.5);
       const rBotDraw = Math.max(r.bottom, r.top + 1.5);
@@ -548,6 +550,19 @@ function SyncedSideBySideView({
     cancelAnimationFrame(drawRafRef.current);
     drawRafRef.current = requestAnimationFrame(() => drawRibbons());
   }, [drawRibbons]);
+
+  // Cache row DOM elements whenever the rendered diff model changes so 60fps scroll
+  // avoids repeated querySelectorAll scans (especially noticeable in Windows WebView2)
+  useEffect(() => {
+    const left = leftBodyRef.current;
+    const right = rightBodyRef.current;
+    leftRowElsRef.current = left
+      ? Array.from(left.querySelectorAll<HTMLElement>(".history-sbs-row-item"))
+      : [];
+    rightRowElsRef.current = right
+      ? Array.from(right.querySelectorAll<HTMLElement>(".history-sbs-row-item"))
+      : [];
+  }, [model]);
 
   useEffect(() => {
     scheduleDraw();
@@ -596,8 +611,10 @@ function SyncedSideBySideView({
       }
 
       const dstKey = source === "left" ? "right" : "left";
-      const srcEls = src.querySelectorAll<HTMLElement>(".history-sbs-row-item");
-      const dstEls = dst.querySelectorAll<HTMLElement>(".history-sbs-row-item");
+      const srcEls =
+        source === "left" ? leftRowElsRef.current : rightRowElsRef.current;
+      const dstEls =
+        source === "left" ? rightRowElsRef.current : leftRowElsRef.current;
 
       // Anchor-mapped vertical scroll sync (smooth even when left/right hunk lengths differ!)
       let nextTop = src.scrollTop;
@@ -664,12 +681,12 @@ function SyncedSideBySideView({
       const right = rightBodyRef.current;
       if (!left || !right) return;
       const hunk = model.hunks[scrollToHunk.hunkIdx];
-      const leftEls = left.querySelectorAll<HTMLElement>(".history-sbs-row-item");
-      const rightEls = right.querySelectorAll<HTMLElement>(".history-sbs-row-item");
+      const leftEls = leftRowElsRef.current;
+      const rightEls = rightRowElsRef.current;
 
       const computeTargetTop = (
         pane: HTMLDivElement,
-        els: NodeListOf<HTMLElement>,
+        els: HTMLElement[],
         rowIdx: number
       ) => {
         if (!hunk || els.length === 0) return 0;

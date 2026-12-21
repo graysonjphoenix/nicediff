@@ -5,6 +5,19 @@ All notable changes to **Nice Diff** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-21
+
+### Fixed
+- **Zero Windows Console Flashes (`CREATE_NO_WINDOW`)**: Centralized all Git subprocess invocations through a unified `git_command()` helper with `CREATE_NO_WINDOW (0x0800_0000)` on Windows, completely eliminating transient `cmd` / `conhost.exe` console windows flashing during diffs, merges, branch detection, blame lookups, and history queries.
+- **Non-Blocking UI on Windows & Large Repos**: Converted all 13 I/O, Git, and diff/merge Tauri IPC commands to `async fn` running on background worker threads (`tauri::async_runtime::spawn_blocking`), preventing UI freezes and WebView2 input lag while Git or file operations execute.
+
+### Changed
+- **Faster Windows Git Subprocess Performance**:
+  - Replaced the up-to-80 sequential `git rev-parse` branch detection loop with a single batched `git cat-file --batch-check` call (dramatically accelerating `git difftool` startup on Windows).
+  - Parsed `author-time` and `author-tz` directly from `git blame --porcelain` in pure Rust instead of spawning an extra `git show` process on every cursor click.
+  - Added in-memory caching for the most recently read Git blob to avoid redundant `git show` calls when navigating within the same file.
+- **Smoother History Diff Scrolling in WebView2**: Cached left/right row DOM element lists and pre-resolved ribbon CSS theme colors in `SyncedSideBySideView`, avoiding repeated `querySelectorAll` scans on every scroll frame.
+
 ## [0.1.5] - 2026-12-21
 
 ### Added

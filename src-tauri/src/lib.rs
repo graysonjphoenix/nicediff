@@ -23,34 +23,63 @@ struct AppState {
     merge_applied: AtomicBool,
 }
 
+async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("Background task failed: {}", e))?
+}
+
+async fn run_blocking_infallible<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("Background task failed: {}", e))
+}
+
 #[tauri::command]
 fn get_launch_context(state: State<AppState>) -> LaunchContext {
     state.launch_context.lock().unwrap().clone()
 }
 
 #[tauri::command]
-fn read_file(path: String) -> Result<FilePayload, String> {
-    read_file_payload(&path)
+async fn read_file(path: String) -> Result<FilePayload, String> {
+    run_blocking(move || read_file_payload(&path)).await
 }
 
 #[tauri::command]
-fn save_file(
+async fn save_file(
     path: String,
     content: String,
     line_ending: String,
     encoding: String,
 ) -> Result<u64, String> {
-    write_file_content(&path, &content, &line_ending, &encoding)
+    run_blocking(move || write_file_content(&path, &content, &line_ending, &encoding)).await
 }
 
 #[tauri::command]
-fn compute_diff(left: String, right: String, options: DiffOptions) -> DiffResult {
-    compute_two_way_diff(&left, &right, &options)
+async fn compute_diff(
+    left: String,
+    right: String,
+    options: DiffOptions,
+) -> Result<DiffResult, String> {
+    run_blocking_infallible(move || compute_two_way_diff(&left, &right, &options)).await
 }
 
 #[tauri::command]
-fn compute_merge(local: String, base: String, remote: String, options: DiffOptions) -> MergeResult {
-    compute_three_way_merge(&local, &base, &remote, &options)
+async fn compute_merge(
+    local: String,
+    base: String,
+    remote: String,
+    options: DiffOptions,
+) -> Result<MergeResult, String> {
+    run_blocking_infallible(move || compute_three_way_merge(&local, &base, &remote, &options)).await
 }
 
 #[tauri::command]
@@ -60,68 +89,73 @@ fn exit_app(app: AppHandle, state: State<AppState>, code: i32, applied: bool) {
 }
 
 #[tauri::command]
-fn reveal_in_folder(path: String) -> Result<(), String> {
-    reveal_in_file_manager(&path)
+async fn reveal_in_folder(path: String) -> Result<(), String> {
+    run_blocking(move || reveal_in_file_manager(&path)).await
 }
 
 #[tauri::command]
-fn get_selection_history(
+async fn get_selection_history(
     request: SelectionHistoryRequest,
 ) -> Result<SelectionHistoryResult, String> {
-    query_selection_history(request)
+    run_blocking(move || query_selection_history(request)).await
 }
 
 #[tauri::command]
-fn get_commit_details(repo_root: String, commit_hash: String) -> Result<CommitDetails, String> {
-    query_commit_details(repo_root, commit_hash)
+async fn get_commit_details(
+    repo_root: String,
+    commit_hash: String,
+) -> Result<CommitDetails, String> {
+    run_blocking(move || query_commit_details(repo_root, commit_hash)).await
 }
 
 #[tauri::command]
-fn get_commit_file_diff(
+async fn get_commit_file_diff(
     repo_root: String,
     commit_hash: String,
     path: String,
     old_path: Option<String>,
     status: String,
 ) -> Result<CommitFileDiff, String> {
-    query_commit_file_diff(repo_root, commit_hash, path, old_path, status)
+    run_blocking(move || query_commit_file_diff(repo_root, commit_hash, path, old_path, status))
+        .await
 }
 
 #[tauri::command]
-fn search_code_history(
+async fn search_code_history(
     request: CodeHistorySearchRequest,
 ) -> Result<CodeHistorySearchResult, String> {
-    query_code_history_search(request)
+    run_blocking(move || query_code_history_search(request)).await
 }
 
 #[tauri::command]
-fn get_file_history(request: FileHistoryRequest) -> Result<FileHistoryResult, String> {
-    query_file_history(request)
+async fn get_file_history(request: FileHistoryRequest) -> Result<FileHistoryResult, String> {
+    run_blocking(move || query_file_history(request)).await
 }
 
 #[tauri::command]
-fn get_file_git_info(file_path: String) -> Result<FileGitInfo, String> {
-    query_file_git_info(file_path)
+async fn get_file_git_info(file_path: String) -> Result<FileGitInfo, String> {
+    run_blocking(move || query_file_git_info(file_path)).await
 }
 
 #[tauri::command]
-fn get_git_file_at_ref(
+async fn get_git_file_at_ref(
     repo_root: String,
     git_ref: String,
     rel_path: String,
 ) -> Result<String, String> {
-    query_git_file_at_ref(repo_root, git_ref, rel_path)
+    run_blocking(move || query_git_file_at_ref(repo_root, git_ref, rel_path)).await
 }
 
 #[tauri::command]
-fn get_line_blame(
+async fn get_line_blame(
     repo_root: String,
     rel_path: String,
     git_ref: Option<String>,
     line: usize,
     current_content: Option<String>,
 ) -> Result<Option<LineBlameInfo>, String> {
-    query_line_blame(repo_root, rel_path, git_ref, line, current_content)
+    run_blocking(move || query_line_blame(repo_root, rel_path, git_ref, line, current_content))
+        .await
 }
 
 #[tauri::command]
